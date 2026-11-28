@@ -535,6 +535,22 @@ th {
   .roster-compact .roster-bar .rb-search { flex: 1 1 100%; }
 }
 
+/* Test Database — tighter containers and gaps; the database grid itself
+   (.tdb-grid) keeps its normal spacing. */
+.tdb-compact > .panel:not(.tdb-grid),
+.tdb-compact > form.panel { padding: 10px 12px; margin-bottom: 10px; }
+.tdb-compact > .sub { margin: 0 0 8px; }
+.tdb-compact > .panel:not(.tdb-grid) .field > .lab { margin-bottom: 4px; }
+.tdb-compact > .panel:not(.tdb-grid) input:not([type='checkbox']):not([type='radio']),
+.tdb-compact > .panel:not(.tdb-grid) select { padding: 7px 10px; }
+.tdb-compact > .panel:not(.tdb-grid) .btn { padding: 8px 14px; }
+
+.tdb-compact .tdb-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.tdb-compact .tdb-bar .tdb-toggle { padding: 8px 10px; white-space: nowrap; }
+/* Collapsed "Add test": a full-width bar that reads like a closed container. */
+.tdb-compact .tdb-addtest-toggle { display: block; width: 100%; text-align: left; margin-bottom: 10px; padding: 9px 12px; }
+.tdb-compact .tdb-collapse { background: none; border: 0; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+
 /* Freeze the name column (Attendance's Team, Test Database's Athlete)
    so it stays visible while scrolling right through date/test columns
    — covers both th:first-child (Test Database's header row, and every

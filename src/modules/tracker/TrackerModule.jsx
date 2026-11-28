@@ -86,10 +86,10 @@ export function TrackerModule() {
       </div>
 
       {(() => {
-        const filterFields = (
+        const filterFields = (sportLabel = 'View') => (
           <>
             <label className="field" style={{ marginBottom: 0 }}>
-              <span className="lab">View</span>
+              <span className="lab">{sportLabel}</span>
               <select value={filter.sport} onChange={(e) => setFilter((f) => ({ ...f, sport: e.target.value }))}>
                 <option value="">All sports</option>
                 {sports.map((s) => (
@@ -110,10 +110,15 @@ export function TrackerModule() {
           </>
         )
 
+        // Test Database has no separate View container: its Sport/Sex
+        // pickers (load a whole group into the grid) sit in its own
+        // athlete-search row instead.
+        if (subtab === 'db') return null
+
         if (subtab !== 'roster') {
           return (
             <div className="panel" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 16 }}>
-              {filterFields}
+              {filterFields()}
               <span className="sub">
                 {filter.sport || filter.sex
                   ? `Showing ${filteredAthletes.length} of ${athletes.length}`
@@ -129,7 +134,7 @@ export function TrackerModule() {
           <Roster
             athletes={filteredAthletes}
             totalCount={athletes.length}
-            filterFields={filterFields}
+            filterFields={filterFields()}
             onAdd={async (input) => {
               await api.addAthlete(facilityId, input)
               await refreshAthletes()
@@ -148,6 +153,27 @@ export function TrackerModule() {
 
       {subtab === 'db' && (
         <TestDatabase
+          groupFields={(
+            <>
+              <label className="field" style={{ marginBottom: 0 }}>
+                <span className="lab">Sport</span>
+                <select value={filter.sport} onChange={(e) => setFilter((f) => ({ ...f, sport: e.target.value }))}>
+                  <option value="">—</option>
+                  {sports.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field" style={{ marginBottom: 0 }}>
+                <span className="lab">Sex</span>
+                <select value={filter.sex} onChange={(e) => setFilter((f) => ({ ...f, sex: e.target.value }))}>
+                  <option value="">—</option>
+                  <option value="M">Male</option>
+                  <option value="F">Female</option>
+                </select>
+              </label>
+            </>
+          )}
           athletes={filteredAthletes}
           allAthletes={athletes}
           filterActive={!!(filter.sport || filter.sex)}

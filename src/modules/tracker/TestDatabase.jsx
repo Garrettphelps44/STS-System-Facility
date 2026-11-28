@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { flyMPH } from './metrics'
+import { useAuth } from '../../auth/AuthContext'
+import * as attendanceApi from '../attendance/attendanceApi'
 
 function todayStr() {
   const d = new Date()
@@ -22,7 +24,7 @@ function cellKey(athleteId, metricKey) {
 // Garrett's call, so the grid never sits there half-filled from a
 // previous session. Cells are uncontrolled and only read (via cellRefs)
 // at Save time; nothing persists on blur anymore.
-export function TestDatabase({ athletes, allAthletes, filterActive, filterKey, metrics, entries, onUpsertEntry, onAddMetric, onDeactivateMetric }) {
+export function TestDatabase({ groupFields, athletes, allAthletes, filterActive, filterKey, metrics, entries, onUpsertEntry, onAddMetric, onDeactivateMetric }) {
   const knownDates = useMemo(() => [...new Set(entries.map((e) => e.date))].sort(), [entries])
   const [selectedDate, setSelectedDate] = useState(todayStr())
   const [newDateInput, setNewDateInput] = useState('')
@@ -46,6 +48,46 @@ export function TestDatabase({ athletes, allAthletes, filterActive, filterKey, m
   // entry on the selected date" would immediately re-reveal the athletes
   // you just saved, since they now have an entry on that very date.
   const [justSaved, setJustSaved] = useState(false)
+
+  // "From Attendance": add a whole team's athletes in one go — everyone
+  // marked present or late on that team for the test date (same rule as
+  // Floor Log's), on top of whoever's already in the grid.
+  const { membership } = useAuth()
+  const facilityId = membership.facilityId
+  const [teams, setTeams] = useState([])
+  const [teamNotice, setTeamNotice] = useState('')
+  // Folded-away controls (Garrett: only date + attendance + name search
+  // showing by default).
+  const [showGroup, setShowGroup] = useState(false)
+  const groupOpen = showGroup || filterActive
+  const [showPast, setShowPast] = useState(false)
+  const [showAddTest, setShowAddTest] = useState(false)
+  useEffect(() => {
+    let live = true
+    attendanceApi.fetchTeams(facilityId).then((t) => live && setTeams(t)).catch(() => {})
+    return () => { live = false }
+  }, [facilityId])
+
+  async function handleAddFromAttendance(teamId) {
+    if (!teamId) return
+    const team = teams.find((t) => t.id === teamId)
+    setTeamNotice('')
+    try {
+      const ids = await attendanceApi.fetchAttendingAthleteIds(facilityId, teamId, selectedDate)
+      const known = new Set((allAthletes || athletes).map((a) => a.id))
+      const attending = ids.filter((id) => known.has(id))
+      if (!attending.length) {
+        setTeamNotice(`Nobody on ${team.name} is marked present or late on ${selectedDate} — take roll in Attendance first.`)
+        return
+      }
+      const added = attending.filter((id) => !testGroupIds.includes(id))
+      setTestGroupIds((cur) => [...cur, ...attending.filter((id) => !cur.includes(id))])
+      setJustSaved(false)
+      setTeamNotice(`Added ${added.length} from ${team.name} (present or late on ${selectedDate})${attending.length > added.length ? ` — ${attending.length - added.length} already in` : ''}.`)
+    } catch (err) {
+      setTeamNotice(err.message)
+    }
+  }
 
   // Live fly-10 mph hint as you type, without persisting anything —
   // purely a client-side computed display, doesn't touch the deferred-
@@ -74,6 +116,7 @@ export function TestDatabase({ athletes, allAthletes, filterActive, filterKey, m
   }
 
   function selectDate(date) {
+    setTeamNotice('')
     setSelectedDate(date)
     setTestGroupIds([])
     setJustSaved(false)
@@ -96,12 +139,6 @@ export function TestDatabase({ athletes, allAthletes, filterActive, filterKey, m
 
   const isReviewingHistory = athletesWithEntriesOnDate.length > 0 && !justSaved
 
-  const dateOptions = useMemo(() => {
-    const set = new Set(knownDates)
-    set.add(todayStr())
-    set.add(selectedDate)
-    return [...set].sort()
-  }, [knownDates, selectedDate])
 
   function entryFor(athleteId, metricKey) {
     return entries.find((e) => e.athlete_id === athleteId && e.metric_key === metricKey && e.date === selectedDate)
@@ -118,6 +155,7 @@ export function TestDatabase({ athletes, allAthletes, filterActive, filterKey, m
     await onAddMetric({ label: metricLabel, unit: metricUnit, higher: metricHigher === '1' })
     setMetricLabel('')
     setMetricUnit('')
+    setShowAddTest(false)
   }
 
   async function handleStopTracking(metric) {
@@ -207,36 +245,28 @@ export function TestDatabase({ athletes, allAthletes, filterActive, filterKey, m
   }
 
   return (
-    <div>
-      <h2>Test Database</h2>
-      <p className="sub">
-        Pick a sport/sex group above, search specific athletes below, or choose a past test date to review it.
-        Nothing shows until you do. Enter values, then Save.
-      </p>
-
-      <div className="panel" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 16 }}>
+    <div className="tdb-compact">
+      {/* One container: test date · From Attendance · Add athletes by name,
+          with Sport/Sex and past test days folded away to the right. */}
+      <div className="panel tdb-bar">
         <label className="field" style={{ marginBottom: 0 }}>
           <span className="lab">Test date</span>
-          <select value={selectedDate} onChange={(e) => selectDate(e.target.value)}>
-            {dateOptions.map((d) => (
-              <option key={d} value={d}>
-                {d}{knownDates.includes(d) ? ' (has data)' : ''}
-              </option>
+          <input type="date" value={newDateInput || selectedDate} onChange={(e) => setNewDateInput(e.target.value)} />
+        </label>
+        <button className="btn ghost" type="button" onClick={handleAddDate} disabled={!newDateInput || newDateInput === selectedDate}>
+          + Add date
+        </button>
+        <label className="field" style={{ marginBottom: 0 }} title={`Add everyone on a team marked present or late on ${selectedDate}`}>
+          <span className="lab">From Attendance</span>
+          <select value="" disabled={!teams.length} onChange={(e) => handleAddFromAttendance(e.target.value)}>
+            <option value="">{teams.length ? 'Add a team…' : 'No teams yet'}</option>
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>{t.name}</option>
             ))}
           </select>
         </label>
-        <input type="date" style={{ width: 'auto' }} value={newDateInput} onChange={(e) => setNewDateInput(e.target.value)} />
-        <button className="btn ghost" type="button" onClick={handleAddDate}>
-          + Add date
-        </button>
-        <button className="btn ghost" type="button" onClick={handleExport} style={{ marginLeft: 'auto' }}>
-          ⬇ Export CSV
-        </button>
-      </div>
-
-      <div className="panel" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 16 }}>
-        <label className="field" style={{ flex: '1 1 260px', minWidth: 220, marginBottom: 0, position: 'relative' }}>
-          <span className="lab">Test specific athletes (any sport/sex)</span>
+        <label className="field" style={{ flex: '1 1 200px', minWidth: 170, marginBottom: 0, position: 'relative' }}>
+          <span className="lab">Add athletes by name</span>
           <input
             placeholder="Search a name to add…"
             autoComplete="off"
@@ -256,8 +286,43 @@ export function TestDatabase({ athletes, allAthletes, filterActive, filterKey, m
             </div>
           )}
         </label>
+
+        {/* Folded to the right: Sport/Sex group loader (stays open while a
+            filter is set, so an active filter is never hidden) … */}
+        <button
+          className="btn ghost tdb-toggle"
+          type="button"
+          aria-expanded={groupOpen}
+          onClick={() => setShowGroup((v) => !v)}
+          disabled={filterActive && groupOpen}
+          title={filterActive ? 'A Sport/Sex group is loaded — set both back to — to fold this away' : 'Load a whole sport/sex group'}
+        >
+          Sport / Sex {groupOpen ? '▾' : '▸'}
+        </button>
+        {groupOpen && groupFields}
+
+        {/* … and the old test-day list, for reviewing a past test. */}
+        <button className="btn ghost tdb-toggle" type="button" aria-expanded={showPast} onClick={() => setShowPast((v) => !v)} title="Review a past test day">
+          Past tests {showPast ? '▾' : '▸'}
+        </button>
+        {showPast && (
+          <label className="field" style={{ marginBottom: 0 }}>
+            <span className="lab">Past test day</span>
+            <select value={knownDates.includes(selectedDate) ? selectedDate : ''} onChange={(e) => e.target.value && selectDate(e.target.value)}>
+              <option value="">{knownDates.length ? 'Pick a day…' : 'No past tests'}</option>
+              {[...knownDates].reverse().map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <button className="btn ghost" type="button" onClick={handleExport} style={{ marginLeft: 'auto' }}>
+          ⬇ Export CSV
+        </button>
+
         {testGroupIds.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', flex: '1 1 260px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', flex: '1 1 100%' }}>
             {testGroupIds.map((id) => {
               const a = groupSearchPool.find((x) => x.id === id)
               if (!a) return null
@@ -272,32 +337,43 @@ export function TestDatabase({ athletes, allAthletes, filterActive, filterKey, m
         )}
       </div>
 
-      <form className="panel" onSubmit={handleAddMetric} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 12 }}>
-        <label className="field" style={{ marginBottom: 0 }}>
-          <span className="lab">Add test</span>
-          <input
-            placeholder="Test name (e.g. Pro Agility)"
-            value={metricLabel}
-            onChange={(e) => setMetricLabel(e.target.value)}
-          />
-        </label>
-        <input placeholder="Unit (s, in, lb)" style={{ width: 140 }} value={metricUnit} onChange={(e) => setMetricUnit(e.target.value)} />
-        <select value={metricHigher} onChange={(e) => setMetricHigher(e.target.value)} style={{ width: 'auto' }}>
-          <option value="1">Higher = better</option>
-          <option value="0">Lower = better</option>
-        </select>
-        <button className="btn primary" type="submit">+ Track new test</button>
-      </form>
-      <p className="sub">Tap the ✕ on any column to stop tracking that test.</p>
+      {teamNotice && <p className="sub" role="status">{teamNotice}</p>}
+
+      {/* Add test — collapsed to one bar until it's needed. */}
+      {!showAddTest ? (
+        <button className="btn ghost tdb-addtest-toggle" type="button" aria-expanded="false" onClick={() => setShowAddTest(true)}>
+          ▸ Add test
+        </button>
+      ) : (
+        <form className="panel" onSubmit={handleAddMetric} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 }}>
+          <label className="field" style={{ marginBottom: 0 }}>
+            <span className="lab">
+              <button type="button" className="tdb-collapse" aria-expanded="true" onClick={() => setShowAddTest(false)} title="Fold Add test away">▾ Add test</button>
+            </span>
+            <input
+              autoFocus
+              placeholder="Test name (e.g. Pro Agility)"
+              value={metricLabel}
+              onChange={(e) => setMetricLabel(e.target.value)}
+            />
+          </label>
+          <input placeholder="Unit (s, in, lb)" style={{ width: 140 }} value={metricUnit} onChange={(e) => setMetricUnit(e.target.value)} />
+          <select value={metricHigher} onChange={(e) => setMetricHigher(e.target.value)} style={{ width: 'auto' }}>
+            <option value="1">Higher = better</option>
+            <option value="0">Lower = better</option>
+          </select>
+          <button className="btn primary" type="submit">+ Track new test</button>
+        </form>
+      )}
 
       {notice && <p className="sub">{notice}</p>}
 
       {displayAthletes.length === 0 ? (
-        <p className="sub">No athletes selected — pick a sport/sex filter above, search specific athletes above, or choose a past test date to review it.</p>
+        <p className="sub">No athletes yet — add a team From Attendance or athletes by name above (or a Sport / Sex group, or review a Past test). Enter values, then Save.</p>
       ) : (
         <>
           {isReviewingHistory && <p className="sub">Reviewing {selectedDate} — editing here updates that day's saved values.</p>}
-          <div className="panel" style={{ overflowX: 'auto' }}>
+          <div className="panel tdb-grid" style={{ overflowX: 'auto' }}>
           <table className="table-compact">
             <thead>
               <tr>
