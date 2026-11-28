@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import * as trackerApi from '../tracker/trackerApi'
 import * as buildProgramApi from '../build-program/buildProgramApi'
-import { mondayISO } from '../build-program/constants'
+import { fmtISO } from '../build-program/constants'
 import { AddPlayerModal } from './AddPlayerModal'
 import { FloorLogSession } from './FloorLogSession'
 import * as floorLogApi from './floorLogApi'
@@ -18,6 +18,7 @@ function playerLabel(a) {
 // backgrounded tab — comes back to the same floor. Logged sets already
 // save as they're typed; this is just the screen around them.
 function floorKey(facilityId) { return `sts.floorLog.${facilityId}` }
+function todayISO() { return fmtISO(new Date()) }
 function loadFloorState(facilityId) {
   try { return JSON.parse(sessionStorage.getItem(floorKey(facilityId))) || {} } catch { return {} }
 }
@@ -45,7 +46,9 @@ export function FloorLogModule({ active = true }) {
   const listRef = useRef(null)
   const [roster, setRoster] = useState(() => (Array.isArray(saved.roster) ? saved.roster : [])) // session "on the floor" chip list
   const [activeId, setActiveId] = useState(() => saved.activeId || null)
-  const [date, setDate] = useState(() => saved.date || '')
+  // Floor Log opens on today. A date restored from this tab is kept only if
+  // it was set today — a tab left open overnight comes back on the new day.
+  const [date, setDate] = useState(() => (saved.savedOn === todayISO() && saved.date) || todayISO())
   const [showAddPlayer, setShowAddPlayer] = useState(false)
   const [doneNotice, setDoneNotice] = useState('')
   const [teams, setTeams] = useState([])
@@ -89,7 +92,7 @@ export function FloorLogModule({ active = true }) {
   }, [facilityId])
 
   useEffect(() => {
-    try { sessionStorage.setItem(floorKey(facilityId), JSON.stringify({ roster, activeId, date })) } catch { /* storage unavailable: just not remembered */ }
+    try { sessionStorage.setItem(floorKey(facilityId), JSON.stringify({ roster, activeId, date, savedOn: todayISO() })) } catch { /* storage unavailable: just not remembered */ }
   }, [facilityId, roster, activeId, date])
 
   // Back on this tab after working elsewhere (Floor Log stays mounted while
@@ -132,9 +135,6 @@ export function FloorLogModule({ active = true }) {
     buildProgramApi.fetchProgram(effectiveProgramId).then((row) => {
       if (!active) return
       setProgramCache((c) => ({ ...c, [row.id]: row }))
-      // First load only: start on the program's start date. Switching
-      // athletes (and so programs) keeps the date you're on.
-      setDate((d) => d || row.start_date || mondayISO())
     }).catch((err) => active && setError(err.message))
     return () => { active = false }
   }, [effectiveProgramId, programCache])
@@ -252,11 +252,11 @@ export function FloorLogModule({ active = true }) {
   return (
     <div className="floor-compact">
       <h2>Floor Log</h2>
-      <p className="sub">Select a player and date — the program loads its movements. Search a movement, log set · weight · reps · tempo, hit Next Set.</p>
 
-      <div className="panel" style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
-        <label className="field" style={{ flex: 1, minWidth: 200, marginBottom: 0 }}>
-          <span className="lab">Program<span className="hint">{activeAthlete ? `for ${activeAthlete.name}` : 'pick a player first'}</span></span>
+      {/* The athlete bar: one line on a tablet/desktop (wraps on a phone). */}
+      <div className="panel floor-bar">
+        <label className="field fb-program" style={{ marginBottom: 0 }} title={activeAthlete ? `Program for ${activeAthlete.name}` : 'Pick a player first'}>
+          <span className="lab">Program</span>
           <select value={effectiveProgramId || ''} disabled={!activeAthlete} onChange={(e) => handleProgramChange(e.target.value)}>
             {!programs.length && <option value="">— build or save a program first —</option>}
             {programs.map((p) => (
@@ -266,7 +266,7 @@ export function FloorLogModule({ active = true }) {
           {programError && <span className="error-text" role="alert">{programError}</span>}
         </label>
 
-        <label className="field" style={{ flex: 2, minWidth: 220, marginBottom: 0, position: 'relative' }}>
+        <label className="field fb-player" style={{ marginBottom: 0, position: 'relative' }}>
           <span className="lab">Player</span>
           <input
             placeholder="Select player…"
@@ -312,10 +312,10 @@ export function FloorLogModule({ active = true }) {
           )}
         </label>
 
-        <button className="btn ghost" type="button" onClick={() => setShowAddPlayer(true)} style={{ alignSelf: 'flex-end' }}>+ Add Player</button>
+        <button className="btn ghost fb-add" type="button" onClick={() => setShowAddPlayer(true)} title="Add a new player">+<span className="fb-add-word"> Player</span></button>
 
-        <label className="field" style={{ marginBottom: 0 }}>
-          <span className="lab">From Attendance<span className="hint">present + late</span></span>
+        <label className="field fb-team" style={{ marginBottom: 0 }} title="Add everyone on a team marked present or late on this date">
+          <span className="lab">Attendance</span>
           <select
             value=""
             disabled={!teams.length || !date}
@@ -329,7 +329,7 @@ export function FloorLogModule({ active = true }) {
           </select>
         </label>
 
-        <label className="field" style={{ marginBottom: 0 }}>
+        <label className="field fb-date" style={{ marginBottom: 0 }}>
           <span className="lab">Date</span>
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </label>

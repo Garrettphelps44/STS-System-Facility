@@ -338,7 +338,7 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
 
       {/* ASC/PSC and the Training day picker share one row (wrapping to two
           on a narrow screen), each in its own box. */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'stretch' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 8px', alignItems: 'stretch' }}>
         <div className="panel" style={{ flex: '0 0 auto', display: 'flex', gap: 24, alignItems: 'flex-start' }}>
           <div>
             <p className="eyebrow" style={{ marginBottom: 2 }}>ASC</p>
@@ -375,8 +375,11 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
         </div>
 
         {programDays(program).length > 0 && ctx.week != null && (
-          <div className="panel" style={{ flex: '1 1 380px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-            <span className="lab" style={{ marginRight: 6 }}>Training day</span>
+          <div className="panel td-panel" style={{ flex: '1 1 380px', minWidth: 0 }}>
+            {/* All the program's days + "+" on one row; scrolls sideways
+                only if a long program can't fit. */}
+            <div className="td-row">
+            <span className="lab td-label">Training day</span>
             {programDays(program).map((d) => (
               <button
                 key={d.index}
@@ -384,10 +387,9 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
                 type="button"
                 aria-pressed={!ctx.custom && !ctx.offday && ctx.dayIndex === d.index}
                 title={`${d.weekday} in the program · Session ${d.code}${d.index === ctx.defaultDayIndex ? ' · scheduled for this date' : ''}`}
-                style={{ padding: '6px 10px' }}
                 onClick={() => handleChooseDay(d.index)}
               >
-                Day {d.index + 1} · {d.weekday}
+                <span>Day {d.index + 1}</span><span className="td-sep"> · </span><span className="td-wd">{d.weekday}</span>
               </button>
             ))}
             <button
@@ -396,13 +398,14 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
               aria-pressed={!!ctx.custom}
               aria-label="Own session"
               title={`Own session — ${api.BLANK_EXERCISE_COUNT} blank exercises to fill in`}
-              style={{ padding: '6px 12px', fontWeight: 800 }}
+              style={{ fontWeight: 800 }}
               onClick={handleOwnSession}
             >
               +
             </button>
+            </div>
             {!ctx.custom && !ctx.offday && ctx.defaultDayIndex !== ctx.dayIndex && (
-              <span className="sub" style={{ marginLeft: 6 }}>
+              <span className="sub" style={{ display: 'block', margin: '6px 0 0', fontSize: 13 }}>
                 {ctx.defaultDayIndex == null ? `Not a program day on ${date} — doing Day ${ctx.dayIndex + 1}` : `Scheduled: Day ${ctx.defaultDayIndex + 1} — doing Day ${ctx.dayIndex + 1}`}
               </span>
             )}
@@ -451,19 +454,22 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
             </p>
 
             <div style={{ overflowX: 'auto' }}>
-              <table>
+              <table className="set-table">
+                <colgroup>
+                  <col className="c-set" /><col /><col /><col /><col className="c-val" /><col className="c-next" />
+                </colgroup>
                 <thead>
-                  <tr><th>Set</th><th>Weight</th><th>Reps</th><th>Tempo</th><th>Value</th><th></th></tr>
+                  <tr><th>#</th><th>Weight</th><th>Reps</th><th>Tempo</th><th>Value</th><th></th></tr>
                 </thead>
                 <tbody>
                   {slot.sets.map((s) => (
                     <tr key={s.id}>
                       <td>{s.set_index + 1}</td>
-                      <td><input type="number" step="any" inputMode="decimal" placeholder="Weight" value={s.weight ?? ''} onChange={(e) => handleFieldEdit(s, 'weight', e.target.value)} /></td>
-                      <td><input type="number" step="any" inputMode="numeric" placeholder="Reps" value={s.reps ?? ''} onChange={(e) => handleFieldEdit(s, 'reps', e.target.value)} /></td>
-                      <td><input type="text" inputMode="numeric" placeholder="Tempo" value={s.tempo ?? ''} onChange={(e) => handleFieldEdit(s, 'tempo', e.target.value)} /></td>
+                      <td><input type="number" step="any" inputMode="decimal" placeholder="lbs" value={s.weight ?? ''} onChange={(e) => handleFieldEdit(s, 'weight', e.target.value)} /></td>
+                      <td><input type="number" step="any" inputMode="numeric" placeholder="reps" value={s.reps ?? ''} onChange={(e) => handleFieldEdit(s, 'reps', e.target.value)} /></td>
+                      <td><input type="text" inputMode="numeric" placeholder="tempo" value={s.tempo ?? ''} onChange={(e) => handleFieldEdit(s, 'tempo', e.target.value)} /></td>
                       <td>{s.value != null ? Number(s.value).toFixed(2) : '—'}</td>
-                      <td><button className="btn" type="button" onClick={() => handleNextSet(slot, s)}>Next Set</button></td>
+                      <td><button className="btn" type="button" onClick={() => handleNextSet(slot, s)} aria-label="Next set">Next<span className="next-word"> Set</span></button></td>
                     </tr>
                   ))}
                 </tbody>

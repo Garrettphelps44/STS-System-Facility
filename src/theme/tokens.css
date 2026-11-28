@@ -412,8 +412,8 @@ th {
    default spacing. Absolutely-positioned dropdown panels set their own
    padding inline, so they're unaffected. */
 .floor-compact .panel {
-  padding: 12px 14px;
-  margin-bottom: 10px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
 }
 .floor-compact .sub {
   margin-bottom: 10px;
@@ -437,6 +437,80 @@ th {
 }
 .floor-compact td .btn {
   white-space: nowrap;
+}
+
+/* Floor Log athlete bar — Program · Player · + Player · From Attendance ·
+   Date on one line on a tablet/desktop; on a phone it wraps to two rows
+   (Program + Player, then the rest) since five controls can't fit. */
+.floor-compact .floor-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+.floor-compact .floor-bar .fb-program { flex: 1.1 1 0; min-width: 0; }
+.floor-compact .floor-bar .fb-player { flex: 1.6 1 0; min-width: 0; }
+.floor-compact .floor-bar .fb-add { flex: 0 0 auto; white-space: nowrap; }
+.floor-compact .floor-bar .fb-team { flex: 1 1 0; min-width: 0; }
+.floor-compact .floor-bar .fb-date { flex: 0 0 auto; }
+.floor-compact .floor-bar .lab { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.floor-compact .floor-bar select,
+.floor-compact .floor-bar input { width: 100%; min-width: 0; }
+
+/* Training day: the program's days + "+" on one row. */
+.floor-compact .td-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+}
+.floor-compact .td-row .td-label { margin: 0 4px 0 0; white-space: nowrap; flex: 0 0 auto; }
+.floor-compact .td-row .btn { flex: 0 0 auto; padding: 6px 9px; white-space: nowrap; }
+
+/* When the Training day box is too narrow for "Day 1 · Mon" labels on
+   one row (phone, iPad portrait beside the ASC/PSC box), each day button
+   stacks "Day 1" over "Mon" and the "Training day" label is dropped, so
+   every day + "+" still fits on one row. Keyed off the box's own width. */
+.floor-compact .td-panel { container-type: inline-size; }
+@container (max-width: 640px) {
+  .floor-compact .td-row .td-label { display: none; }
+  .floor-compact .td-row { gap: 5px; overflow-x: visible; }
+  .floor-compact .td-row .btn { flex: 1 1 0; min-width: 0; padding: 5px 2px; font-size: 12px; line-height: 1.15; display: flex; flex-direction: column; align-items: center; }
+  .floor-compact .td-row .td-sep { display: none; }
+  .floor-compact .td-row .td-wd { font-size: 10.5px; opacity: 0.85; }
+}
+
+/* Set rows: numbers centered in their boxes, boxes fill their column. */
+.floor-compact .set-table { width: 100%; table-layout: fixed; }
+.floor-compact .set-table .c-set { width: 34px; }
+.floor-compact .set-table .c-val { width: 64px; }
+.floor-compact .set-table .c-next { width: 112px; }
+.floor-compact .set-table td input { width: 100%; min-width: 0; text-align: center; padding-left: 4px; padding-right: 4px; }
+.floor-compact .set-table td .btn { width: 100%; }
+.floor-compact #floor-psc { text-align: center; }
+
+@media (max-width: 700px) {
+  /* Phone: row 1 = Program · Player · +, row 2 = Attendance · Date. */
+  .floor-compact .floor-bar { flex-wrap: wrap; gap: 8px; }
+  .floor-compact .floor-bar .fb-program,
+  .floor-compact .floor-bar .fb-player { flex: 1 1 30%; }
+  .floor-compact .floor-bar .fb-add { padding-left: 14px; padding-right: 14px; }
+  .floor-compact .floor-bar .fb-add-word { display: none; }
+  .floor-compact .floor-bar .fb-team { flex: 1 1 40%; }
+  .floor-compact .panel { padding: 7px 8px; }
+
+  /* Phone: "Next" instead of "Next Set" so the number boxes get the room. */
+  .floor-compact .set-table .next-word { display: none; }
+  .floor-compact .set-table .c-set { width: 18px; }
+  .floor-compact .set-table .c-next { width: 62px; }
+  .floor-compact .set-table th { font-size: 11px; letter-spacing: 0.02em; }
+  .floor-compact .set-table th,
+  .floor-compact .set-table td { padding: 3px 3px; }
+  .floor-compact .set-table td .btn { padding: 7px 4px; }
+  .floor-compact .set-table td input { padding-left: 2px; padding-right: 2px; }
+  .floor-compact .set-table td input::placeholder { font-size: 11px; letter-spacing: 0; }
+  .floor-compact .set-table .c-val { width: 42px; }
 }
 
 /* Freeze the name column (Attendance's Team, Test Database's Athlete)
