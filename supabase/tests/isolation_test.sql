@@ -109,6 +109,11 @@ values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'vert', 'Vertical', 'in', true),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'vert', 'Vertical', 'in', true);
 
+insert into public.custom_formulas (facility_id, anchor_metric_key, label, expr, data_used)
+values
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'vert', 'Vert x2', 'vertical * 2', 'today'),
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'vert', 'Vert x2', 'vertical * 2', 'today');
+
 insert into public.test_entries (facility_id, athlete_id, date, metric_key, value)
 values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1111111-0000-0000-0000-000000000001', current_date, 'vert', 28),
@@ -616,6 +621,57 @@ begin;
     exception when others then
       insert into _test_results (check_name, passed, detail)
       values ('deleting a team keeps its attendance marks (detached)', false, 'delete failed: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3ab. Added with 0013: owner A reading facility B's custom_formulas
+--      returns nothing.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  insert into _test_results (check_name, passed, detail)
+  select
+    'owner A cannot read facility B custom_formulas',
+    count(*) = 0,
+    'got ' || count(*) || ' row(s)'
+  from public.custom_formulas where facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+commit;
+
+-- 3ac. Added with 0013: write isolation on custom_formulas, same pattern
+--      as 3k — owner A inserting a formula claiming facility B is rejected.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.custom_formulas (facility_id, anchor_metric_key, label, expr)
+      values ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'vert', 'Injected', 'vertical');
+      insert into _test_results (check_name, passed, detail)
+      values ('owner A cannot write into facility B custom_formulas', false, 'insert succeeded — RLS did not block it');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('owner A cannot write into facility B custom_formulas', true, 'insert correctly rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3ad. Added with 0013: athlete A (read-only role) cannot add a formula
+--      even in their own facility.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.custom_formulas (facility_id, anchor_metric_key, label, expr)
+      values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'vert', 'Athlete edit', 'vertical');
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot write custom_formulas', false, 'insert succeeded — RLS did not block it');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot write custom_formulas', true, 'insert correctly rejected: ' || sqlerrm);
     end;
   end $$;
 commit;

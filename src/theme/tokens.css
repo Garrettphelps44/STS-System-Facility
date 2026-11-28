@@ -620,6 +620,117 @@ th {
 .print-only {
   display: none;
 }
+/* Test Database — "+ ƒ" formula columns */
+.tdb-fx {
+  background: none;
+  border: 1px solid var(--input-border);
+  color: var(--green);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tdb-fx:hover { border-color: var(--input-border-hover); }
+.tdb-fcol { color: var(--green); white-space: nowrap; }
+.tdb-fname { font-style: italic; }
+.tdb-ficon {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 3px;
+  font: inherit;
+}
+.tdb-ficon:hover { color: var(--white); }
+.tdb-fcell {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--green);
+  white-space: nowrap;
+}
+.formula-modal { max-width: 460px; width: 100%; }
+.formula-modal .fm-expr { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.formula-modal .fm-help { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+.formula-modal code { color: var(--green); font-size: 0.95em; }
+.fm-error { display: block; margin-top: 6px; font-size: 12.5px; color: var(--gold); }
+.formula-modal .fm-data { border: 0; padding: 0; margin: 0 0 14px; }
+.formula-modal .fm-data > .lab {
+  font-weight: 800;
+  font-size: 12.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 6px;
+  padding: 0;
+}
+.formula-modal .fm-radio { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; cursor: pointer; }
+.formula-modal .fm-preview {
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
+/* Test Database — By test view (phone default): one test, a big box per
+   athlete down the list. 18px inputs so iOS doesn't zoom in on focus. */
+.tdb-viewbar { display: flex; gap: 6px; margin: 0 0 8px; }
+.tdb-viewbar .btn[aria-pressed='true'] { background: var(--green); border-color: var(--green); color: #000; }
+.tdb-bytest { padding: 10px 12px; }
+.tbt-head { display: flex; gap: 8px; align-items: stretch; }
+.tbt-pick { flex: 1 1 auto; min-width: 0; margin: 0; }
+.tbt-pick select { width: 100%; font-size: 17px; font-weight: 800; padding: 10px 12px; }
+.tbt-step { flex: 0 0 48px; font-size: 24px; line-height: 1; padding: 0; }
+.tbt-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 0 4px; font-size: 13px; color: var(--muted); }
+.tbt-meta strong { color: var(--white); }
+.tbt-list { list-style: none; margin: 0; padding: 0; }
+.tbt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.tbt-name { font-weight: 800; font-size: 16px; line-height: 1.2; overflow-wrap: anywhere; cursor: pointer; }
+.tbt-last { display: block; font-weight: 400; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.tbt-entry { display: flex; align-items: center; gap: 6px; }
+.tdb-bytest .tbt-entry input {
+  width: 116px;
+  height: 48px;
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+  padding: 6px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.tbt-unit { font-size: 13px; color: var(--muted); min-width: 22px; }
+.tbt-calcs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); }
+.tbt-calcs .tbt-fx strong { color: var(--green); font-variant-numeric: tabular-nums; }
+
+/* Save / Cancel stay pinned to the bottom of the screen while scrolling a
+   long list or grid. */
+.tdb-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 640px) {
+  .tdb-actions .btn { flex: 1 1 0; padding: 14px 10px; }
+  /* Grid on a phone: boxes wide enough to read a 3-digit value, and a
+     tighter header. */
+  .tdb-grid .table-compact input:not([type='checkbox']):not([type='radio']) { min-width: 68px; font-size: 16px; }
+  .tdb-grid .table-compact th { font-size: 11px; }
+}
+
 /* Reports — date range row: label, From, "to", To, Clear, hint on one line
    (wraps on a phone). */
 .report-range {

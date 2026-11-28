@@ -149,3 +149,45 @@ export async function upsertEntry(facilityId, { athleteId, metricKey, date, valu
   if (error) throw error
   return data
 }
+
+// ---------- custom formula columns (0013) ----------
+// Definitions only — the values are computed in the browser from
+// test_entries. Shared by every coach in the facility.
+
+const FORMULA_COLS = 'id, anchor_metric_key, label, expr, data_used, created_at'
+
+export async function fetchFormulas(facilityId) {
+  const { data, error } = await supabase
+    .from('custom_formulas')
+    .select(FORMULA_COLS)
+    .eq('facility_id', facilityId)
+    .order('created_at')
+  if (error) throw error
+  return data
+}
+
+export async function addFormula(facilityId, { anchorMetricKey, label, expr, dataUsed }) {
+  const { data, error } = await supabase
+    .from('custom_formulas')
+    .insert({ facility_id: facilityId, anchor_metric_key: anchorMetricKey, label: label.trim(), expr: expr.trim(), data_used: dataUsed })
+    .select(FORMULA_COLS)
+    .single()
+  if (error) throw error
+  return data
+}
+
+export async function updateFormula(id, { label, expr, dataUsed }) {
+  const { data, error } = await supabase
+    .from('custom_formulas')
+    .update({ label: label.trim(), expr: expr.trim(), data_used: dataUsed })
+    .eq('id', id)
+    .select(FORMULA_COLS)
+    .single()
+  if (error) throw error
+  return data
+}
+
+export async function deleteFormula(id) {
+  const { error } = await supabase.from('custom_formulas').delete().eq('id', id)
+  if (error) throw error
+}
