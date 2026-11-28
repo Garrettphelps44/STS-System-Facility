@@ -8,7 +8,7 @@ import { applyBrandingVars } from '../../theme/applyBranding'
 // anonymous no-login view a share link opens. Every field it renders
 // came back from the get_shared_report RPC, which is the only thing an
 // anonymous visitor can call; there is no other data access here.
-export function SharedReportPage({ token }) {
+export function SharedReportPage({ token, range = null }) {
   const [report, setReport] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -30,7 +30,7 @@ export function SharedReportPage({ token }) {
           attendanceRows: data.attendance,
           floorSessions: data.floorSessions,
           assessment: data.assessment,
-        }, data.branding))
+        }, data.branding, range))
       })
       .catch((err) => active && setError(err.message))
       .finally(() => active && setLoading(false))

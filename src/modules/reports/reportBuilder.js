@@ -66,12 +66,25 @@ export function computeProgramSection(floorSessions) {
   return { sessions: sorted.length, adherence, latestTotal: sorted[sorted.length - 1].total }
 }
 
-export function computeTrainingLoad30(floorSessions) {
-  const cutoff = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)
+// Training-load bars for the given floor sessions. With no date range the
+// chart is the last 30 days; with one, the sessions are already trimmed
+// to it, so `last30` is off.
+export function computeTrainingLoad(floorSessions, last30 = true) {
+  const cutoff = last30 ? new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10) : ''
   return floorSessions
     .filter((s) => s.date >= cutoff && (s.total || s.projected))
     .map((s) => ({ date: s.date, planned: s.projected || 0, actual: s.total || 0 }))
     .sort((a, b) => (a.date < b.date ? -1 : 1))
+}
+
+// {from, to} ISO dates, either may be blank → a clean range, or null when
+// neither is set. A backwards range is flipped rather than showing nothing.
+export function normalizeRange(range) {
+  let from = range?.from || ''
+  let to = range?.to || ''
+  if (!from && !to) return null
+  if (from && to && from > to) [from, to] = [to, from]
+  return { from, to }
 }
 
 export function computeHistorySection(entries, metrics) {
@@ -93,7 +106,18 @@ export function computeHistorySection(entries, metrics) {
 // shape from both callers (the authenticated fetch and the anonymous
 // get_shared_report RPC), attached as-is so ReportCard has one field to
 // read regardless of which path built the report.
-export function buildReport(athlete, { entries, metrics, attendanceRows, floorSessions, assessment }, branding = null) {
+//
+// range: {from, to} (see normalizeRange). No range → testing, attendance
+// and workouts are all-time and the training-load chart is the last 30
+// days. With a range, every section only counts what falls inside it. The
+// strength benchmark (assessment PSC) is always the current one.
+export function buildReport(athlete, raw, branding = null, range = null) {
+  const r = normalizeRange(range)
+  const keep = (row) => !r || ((!r.from || row.date >= r.from) && (!r.to || row.date <= r.to))
+  const entries = raw.entries.filter(keep)
+  const attendanceRows = raw.attendanceRows.filter(keep)
+  const floorSessions = raw.floorSessions.filter(keep)
+  const { metrics, assessment } = raw
   return {
     name: athlete.name,
     sport: athlete.sport || '',
@@ -102,7 +126,8 @@ export function buildReport(athlete, { entries, metrics, attendanceRows, floorSe
     tests: computeTestsSection(entries, metrics),
     attendance: computeAttendanceSection(attendanceRows),
     program: computeProgramSection(floorSessions),
-    trainingLoad30: computeTrainingLoad30(floorSessions),
+    trainingLoad: computeTrainingLoad(floorSessions, !r),
+    range: r,
     history: computeHistorySection(entries, metrics),
     assessment: assessment?.psc != null ? { psc: assessment.psc, assessedOn: assessment.assessed_on } : null,
     branding,

@@ -24,7 +24,10 @@ export function ReportsModule() {
   const [selectedId, setSelectedId] = useState('')
   const [query, setQuery] = useState('')
   const [showOptions, setShowOptions] = useState(false)
-  const [report, setReport] = useState(null)
+  // Raw rows for the picked athlete; the report is rebuilt from them when
+  // the date range changes, no refetch.
+  const [raw, setRaw] = useState(null)
+  const [range, setRange] = useState({ from: '', to: '' })
   const [loading, setLoading] = useState(true)
   const [reportLoading, setReportLoading] = useState(false)
   const [error, setError] = useState('')
@@ -32,6 +35,16 @@ export function ReportsModule() {
   const [sharing, setSharing] = useState(false)
 
   const selectedAthlete = useMemo(() => athletes.find((a) => a.id === selectedId) || null, [athletes, selectedId])
+  const report = useMemo(
+    () => (raw && selectedAthlete ? buildReport(selectedAthlete, raw, branding, range) : null),
+    [raw, selectedAthlete, branding, range],
+  )
+  const rangeSet = Boolean(range.from || range.to)
+
+  function setRangeField(field, value) {
+    setRange((r) => ({ ...r, [field]: value }))
+    setShareUrl('') // a link made earlier was for the old range
+  }
   const filteredAthletes = useMemo(() => {
     const t = query.toLowerCase()
     return athletes.filter((a) => a.name.toLowerCase().includes(t))
@@ -60,18 +73,18 @@ export function ReportsModule() {
   }, [facilityId, isAthlete])
 
   useEffect(() => {
-    if (!selectedId) { setReport(null); return }
+    if (!selectedId) { setRaw(null); return }
     let active = true
+    setRaw(null)
     setReportLoading(true)
     setError('')
     setShareUrl('')
-    const athlete = athletes.find((a) => a.id === selectedId)
     api.fetchAllReportData(facilityId, selectedId)
-      .then((data) => { if (active) setReport(buildReport(athlete, data, branding)) })
+      .then((data) => { if (active) setRaw(data) })
       .catch((err) => active && setError(err.message))
       .finally(() => active && setReportLoading(false))
     return () => { active = false }
-  }, [selectedId, facilityId, athletes, branding])
+  }, [selectedId, facilityId])
 
   async function handleShare() {
     if (!selectedId) return
@@ -79,7 +92,12 @@ export function ReportsModule() {
     setError('')
     try {
       const token = await api.createShare(facilityId, selectedId)
-      const url = `${window.location.origin}${window.location.pathname}#report=${token}`
+      // The link carries the date range, so it opens the same report.
+      const params = new URLSearchParams()
+      if (range.from) params.set('from', range.from)
+      if (range.to) params.set('to', range.to)
+      const extra = params.toString() ? `&${params}` : ''
+      const url = `${window.location.origin}${window.location.pathname}#report=${token}${extra}`
       setShareUrl(url)
       try { await navigator.clipboard.writeText(url) } catch { /* clipboard access not available, link is still shown */ }
     } catch (err) {
@@ -122,6 +140,23 @@ export function ReportsModule() {
             )}
           </label>
         )}
+
+        <div className="report-range">
+          <span className="lab">Date range</span>
+          <label className="rr-field">
+            <span className="sr-only">From</span>
+            <input type="date" aria-label="From date" value={range.from} max={range.to || undefined} onChange={(e) => setRangeField('from', e.target.value)} />
+          </label>
+          <span className="rr-to">to</span>
+          <label className="rr-field">
+            <span className="sr-only">To</span>
+            <input type="date" aria-label="To date" value={range.to} min={range.from || undefined} onChange={(e) => setRangeField('to', e.target.value)} />
+          </label>
+          {rangeSet && (
+            <button className="btn ghost btn-small" type="button" onClick={() => { setRange({ from: '', to: '' }); setShareUrl('') }}>Clear</button>
+          )}
+          <span className="rr-hint">{rangeSet ? 'Only data in this range' : 'Blank = all time · training load last 30 days'}</span>
+        </div>
 
         {athletes.length === 0 && <p className="sub">No athletes yet — add one in Tracker first.</p>}
         {!selectedId && athletes.length > 1 && <p className="sub">Pick an athlete to see their report.</p>}

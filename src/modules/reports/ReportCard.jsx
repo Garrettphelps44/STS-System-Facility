@@ -11,12 +11,21 @@ function StatCard({ label, value }) {
 
 const DIR_COLOR = { up: 'var(--green)', down: 'var(--gold)', flat: 'var(--muted)' }
 
+// '2026-11-03' → '11/3/2026', read as a calendar date (no timezone shift).
+const fmtDay = (iso) => { const [y, m, d] = iso.split('-'); return `${Number(m)}/${Number(d)}/${y}` }
+export function rangeLabel(range) {
+  if (!range) return ''
+  if (range.from && range.to) return `${fmtDay(range.from)} – ${fmtDay(range.to)}`
+  return range.from ? `From ${fmtDay(range.from)}` : `Through ${fmtDay(range.to)}`
+}
+
 // Single continuous page, written for a parent reading it — plain
-// language over coach jargon (no "ASC"/"PSC" labels, even though
-// that's the math underneath). Reused as-is by both the authenticated
-// in-app view and the anonymous share-link view.
+// language over coach jargon, except the training-load chart, which names
+// PSC (planned) / ASC (actual) at Garrett's call. Reused as-is by both the
+// authenticated in-app view and the anonymous share-link view.
 export function ReportCard({ report, onPrint, onShare, shareUrl }) {
-  const { name, sport, sex, generated, tests, attendance, program, trainingLoad30, history, assessment, branding } = report
+  const { name, sport, sex, generated, tests, attendance, program, trainingLoad, range, history, assessment, branding } = report
+  const rangeText = rangeLabel(range)
   // Step 4: the facility's own name/logo, not STS's — this is what a
   // parent or sport coach opening a share link should see. Falls back to
   // STS only if a facility somehow has no branding row (shouldn't happen,
@@ -38,6 +47,7 @@ export function ReportCard({ report, onPrint, onShare, shareUrl }) {
         <span className="sub" style={{ margin: 0 }}>&nbsp;·&nbsp;</span>
         <strong>{name}</strong>
         {athleteInfo && <span className="sub" style={{ margin: 0 }}>&nbsp;·&nbsp;{athleteInfo}</span>}
+        {rangeText && <span className="sub" style={{ margin: 0 }}>&nbsp;·&nbsp;{rangeText}</span>}
         <span className="sub" style={{ margin: 0 }}>&nbsp;·&nbsp;Generated {new Date(generated).toLocaleDateString()}</span>
       </div>
 
@@ -54,7 +64,7 @@ export function ReportCard({ report, onPrint, onShare, shareUrl }) {
       <div className="panel no-print">
         <p className="eyebrow">{athleteInfo || 'Athlete'}</p>
         <h2>{name}</h2>
-        <p className="sub">Generated {new Date(generated).toLocaleDateString()}</p>
+        <p className="sub">{rangeText ? `${rangeText} · ` : ''}Generated {new Date(generated).toLocaleDateString()}</p>
       </div>
 
       <div className="panel">
@@ -90,16 +100,16 @@ export function ReportCard({ report, onPrint, onShare, shareUrl }) {
             <p className="sub" style={{ marginTop: 10, marginBottom: 0 }}>{tests.count} test date{tests.count !== 1 ? 's' : ''} · {tests.first} → {tests.last}</p>
           </>
         ) : (
-          <p className="sub">No test data recorded yet.</p>
+          <p className="sub">{range ? 'No tests in this date range.' : 'No test data recorded yet.'}</p>
         )}
       </div>
 
       <div className="panel">
-        <p className="eyebrow">Training Load — Last 30 Days</p>
-        {trainingLoad30.length ? (
-          <TrainingLoadChart data={trainingLoad30} />
+        <p className="eyebrow">Training Load — {rangeText || 'Last 30 Days'}</p>
+        {trainingLoad.length ? (
+          <TrainingLoadChart data={trainingLoad} />
         ) : (
-          <p className="sub">No training sessions in the last 30 days.</p>
+          <p className="sub">{range ? 'No training sessions in this date range.' : 'No training sessions in the last 30 days.'}</p>
         )}
       </div>
 
@@ -112,7 +122,7 @@ export function ReportCard({ report, onPrint, onShare, shareUrl }) {
             <StatCard label="Sessions" value={attendance.sessions} />
           </div>
         ) : (
-          <p className="sub">Not on any attendance roster yet.</p>
+          <p className="sub">{range ? 'No attendance marks in this date range.' : 'Not on any attendance roster yet.'}</p>
         )}
       </div>
 

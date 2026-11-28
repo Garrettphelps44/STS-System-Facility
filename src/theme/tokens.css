@@ -620,6 +620,34 @@ th {
 .print-only {
   display: none;
 }
+/* Reports — date range row: label, From, "to", To, Clear, hint on one line
+   (wraps on a phone). */
+.report-range {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.report-range > .lab {
+  font-weight: 800;
+  font-size: 12.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.report-range .rr-field input {
+  width: 160px;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+.report-range .rr-to { color: var(--muted); font-size: 13px; }
+.report-range .rr-hint { color: var(--muted-2); font-size: 12px; flex-basis: 100%; }
+@media (max-width: 640px) {
+  .report-range .rr-field { flex: 1 1 0; min-width: 0; }
+  .report-range .rr-field input { width: 100%; padding: 8px 6px; font-size: 13px; }
+  .report-range > .lab { flex-basis: 100%; }
+}
+
 @media print {
   .no-print {
     display: none !important;
