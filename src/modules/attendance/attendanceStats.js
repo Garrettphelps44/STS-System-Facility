@@ -108,9 +108,3 @@ export function weekLabel(startISO) {
   return formatWeekRange([startISO, addDaysISO(startISO, 6)])
 }
 
-// The weeks the grid's ◀ ▶ arrows step through: every week that has at
-// least one date, plus the current week, oldest first. Empty weeks in
-// between are skipped so going back a season isn't one click per week.
-export function navigableWeeks(dates, today = todayISO()) {
-  return [...new Set([...dates.map(weekStart), weekStart(today)])].sort()
-}

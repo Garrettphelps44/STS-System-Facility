@@ -3,11 +3,17 @@ import { useAuth } from '../../auth/AuthContext'
 import * as trackerApi from '../tracker/trackerApi'
 import * as api from './attendanceApi'
 import {
-  addDaysISO, dateTotal, dispDate, distinctDates, findAthleteByName,
-  forTeam, monthName, navigableWeeks, presentCount, todayISO, weekLabel, weekStart,
+  addDaysISO, dateTotal, dispDate, findAthleteByName,
+  forTeam, presentCount, todayISO, weekLabel, weekStart,
 } from './attendanceStats'
 import { RollCallModal } from './RollCallModal'
 import { ReportModal } from './ReportModal'
+
+const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
+function parseDay(iso) {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d).getDay()
+}
 
 export function AttendanceModule() {
   const { membership } = useAuth()
@@ -16,10 +22,11 @@ export function AttendanceModule() {
   const [athletes, setAthletes] = useState([])
   const [teams, setTeams] = useState([])
   const [records, setRecords] = useState([])
-  const [openDates, setOpenDates] = useState([]) // ephemeral, session-local — see requirements: no schema home for a "known but empty" date
-  // The grid shows one week at a time (Sunday's ISO date), starting on the
-  // current week. Older weeks aren't deleted or hidden from any stats —
-  // only from the grid; ◀ ▶ step back to them.
+  // The grid shows one whole week at a time — all 7 days, Sunday to
+  // Saturday — starting on the current week, so roll can be taken on any
+  // day with one tap (no "+ Date" first). Older weeks aren't deleted or
+  // hidden from any stats — only from the grid; ◀ ▶ step a week at a time
+  // and "Go to date" jumps to any week.
   const [viewWeek, setViewWeek] = useState(() => weekStart(todayISO()))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -57,13 +64,10 @@ export function AttendanceModule() {
     return () => { active = false }
   }, [facilityId])
 
-  const dates = useMemo(() => [...new Set([...distinctDates(records), ...openDates])].sort(), [records, openDates])
-  const weekEnd = addDaysISO(viewWeek, 6)
-  const cols = useMemo(() => dates.filter((d) => d >= viewWeek && d <= weekEnd), [dates, viewWeek, weekEnd])
-  const weeks = useMemo(() => navigableWeeks(dates), [dates])
-  const thisWeek = weekStart(todayISO())
-  const prevWeek = [...weeks].reverse().find((w) => w < viewWeek) || null
-  const nextWeek = weeks.find((w) => w > viewWeek) || null
+  const cols = useMemo(() => Array.from({ length: 7 }, (_, i) => addDaysISO(viewWeek, i)), [viewWeek])
+  const markedDates = useMemo(() => new Set(records.map((r) => r.date)), [records])
+  const today = todayISO()
+  const thisWeek = weekStart(today)
 
   // ---------- status mutations (optimistic — a coach is standing there waiting) ----------
 
@@ -183,16 +187,13 @@ export function AttendanceModule() {
 
   // ---------- dates ----------
 
-  function handleOpenAddDate() {
-    setDatePickerValue(new Date().toISOString().slice(0, 10))
+  function handleOpenGoToDate() {
+    setDatePickerValue(viewWeek === thisWeek ? today : viewWeek)
     setShowDatePicker(true)
   }
 
-  function handleConfirmAddDate() {
-    if (datePickerValue) {
-      setOpenDates((d) => (d.includes(datePickerValue) ? d : [...d, datePickerValue]))
-      setViewWeek(weekStart(datePickerValue))
-    }
+  function handleConfirmGoToDate() {
+    if (datePickerValue) setViewWeek(weekStart(datePickerValue))
     setShowDatePicker(false)
   }
 
@@ -200,7 +201,6 @@ export function AttendanceModule() {
     if (!window.confirm(`Delete date ${dispDate(date)} for every team?`)) return
     try {
       await api.deleteDate(facilityId, date)
-      setOpenDates((d) => d.filter((x) => x !== date))
       await refreshRecords()
     } catch (err) {
       setError(err.message)
@@ -215,12 +215,12 @@ export function AttendanceModule() {
   return (
     <div>
       <h2>Attendance</h2>
-      <p className="sub">Tap a cell to take roll for that team and date.</p>
+      <p className="sub">Tap a cell to take roll for that team and day.</p>
       {error && <p className="error-text" role="alert">{error}</p>}
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
         <button className="btn ghost" type="button" onClick={handleAddTeam}>+ Team</button>
-        <button className="btn ghost" type="button" onClick={handleOpenAddDate}>+ Date</button>
+        <button className="btn ghost" type="button" onClick={handleOpenGoToDate}>Go to date</button>
       </div>
 
       {showDatePicker && (
@@ -229,7 +229,7 @@ export function AttendanceModule() {
             <input type="date" value={datePickerValue} onChange={(e) => setDatePickerValue(e.target.value)} />
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button className="btn ghost" type="button" onClick={() => setShowDatePicker(false)}>Cancel</button>
-              <button className="btn primary" type="button" onClick={handleConfirmAddDate}>Add date</button>
+              <button className="btn primary" type="button" onClick={handleConfirmGoToDate}>Go to week</button>
             </div>
           </div>
         </div>
@@ -239,17 +239,13 @@ export function AttendanceModule() {
 
       {teams.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-          <button className="btn ghost" type="button" style={{ padding: '6px 12px' }} disabled={!prevWeek} onClick={() => setViewWeek(prevWeek)} aria-label="Previous week" title="Previous week with attendance">◀</button>
+          <button className="btn ghost" type="button" style={{ padding: '6px 12px' }} onClick={() => setViewWeek(addDaysISO(viewWeek, -7))} aria-label="Previous week" title="Previous week">◀</button>
           <strong style={{ minWidth: 150, textAlign: 'center' }}>Week of {weekLabel(viewWeek)}</strong>
-          <button className="btn ghost" type="button" style={{ padding: '6px 12px' }} disabled={!nextWeek} onClick={() => setViewWeek(nextWeek)} aria-label="Next week" title="Next week with attendance">▶</button>
+          <button className="btn ghost" type="button" style={{ padding: '6px 12px' }} onClick={() => setViewWeek(addDaysISO(viewWeek, 7))} aria-label="Next week" title="Next week">▶</button>
           {viewWeek === thisWeek
             ? <span className="sub" style={{ margin: 0 }}>This week</span>
             : <button className="btn ghost" type="button" style={{ padding: '6px 12px' }} onClick={() => setViewWeek(thisWeek)}>This week</button>}
         </div>
-      )}
-
-      {teams.length > 0 && cols.length === 0 && (
-        <p className="sub">No dates this week yet — tap <b>+ Date</b> to take roll, or ◀ to see earlier weeks.</p>
       )}
 
       {teams.length > 0 && (
@@ -259,9 +255,13 @@ export function AttendanceModule() {
               <tr>
                 <th>Team</th>
                 {cols.map((d) => (
-                  <th key={d}>
-                    {monthName(d)} {dispDate(d)}
-                    <button className="btn ghost" style={{ padding: '4px 6px' }} type="button" onClick={() => handleDeleteDate(d)} aria-label={`Delete ${d}`}>✕</button>
+                  <th key={d} style={d === today ? { color: 'var(--green)' } : undefined} aria-current={d === today ? 'date' : undefined}>
+                    <span style={{ display: 'block', fontSize: 11, letterSpacing: '.06em' }}>{WEEKDAYS[parseDay(d)]}{d === today ? ' · TODAY' : ''}</span>
+                    {dispDate(d)}
+                    {/* Deleting a day only means something once it has marks. */}
+                    {markedDates.has(d) && (
+                      <button className="btn ghost" style={{ padding: '2px 5px', marginLeft: 4 }} type="button" onClick={() => handleDeleteDate(d)} aria-label={`Delete ${d}`} title="Delete this day's marks for every team">✕</button>
+                    )}
                   </th>
                 ))}
               </tr>
