@@ -513,6 +513,28 @@ th {
   .floor-compact .set-table .c-val { width: 42px; }
 }
 
+/* Roster (Tracker) — tighter spacing; toolbar and Add form each one line
+   on a tablet/desktop, wrapping on a phone. */
+.roster-compact .panel { padding: 10px 12px; margin-bottom: 10px; }
+.roster-compact th,
+.roster-compact td { padding: 5px 8px; }
+.roster-compact .field > .lab { margin-bottom: 4px; }
+.roster-compact input:not([type='checkbox']):not([type='radio']),
+.roster-compact select { padding: 7px 10px; }
+.roster-compact .roster-bar { display: flex; align-items: flex-end; gap: 10px; flex-wrap: nowrap; }
+.roster-compact .roster-bar .rb-search { flex: 1 1 auto; min-width: 0; }
+.roster-compact .roster-bar .rb-search input { width: 100%; }
+.roster-compact .roster-bar .field:not(.rb-search) { flex: 0 0 auto; }
+.roster-compact .roster-bar .rb-count { margin: 0 0 9px; white-space: nowrap; flex: 0 0 auto; }
+.roster-compact .roster-bar .rb-add { flex: 0 0 auto; white-space: nowrap; padding: 9px 16px; }
+.roster-add-modal { max-width: 380px; width: 100%; }
+.roster-add-modal input,
+.roster-add-modal select { width: 100%; }
+@media (max-width: 700px) {
+  .roster-compact .roster-bar { flex-wrap: wrap; }
+  .roster-compact .roster-bar .rb-search { flex: 1 1 100%; }
+}
+
 /* Freeze the name column (Attendance's Team, Test Database's Athlete)
    so it stays visible while scrolling right through date/test columns
    — covers both th:first-child (Test Database's header row, and every

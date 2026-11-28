@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 const blankForm = { name: '', sport: '', sex: '', feet: '', inches: '' }
 
@@ -12,9 +12,18 @@ function heightLabel(a) {
     : '—'
 }
 
-export function Roster({ athletes, onAdd, onUpdate, onDelete }) {
+export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, onDelete }) {
+  // Type part of a name and only matching athletes show (on top of the
+  // View/Sex filters). Case-insensitive, anywhere in the name.
+  const [search, setSearch] = useState('')
+  const shown = useMemo(() => {
+    const t = search.trim().toLowerCase()
+    return t ? athletes.filter((a) => a.name.toLowerCase().includes(t)) : athletes
+  }, [athletes, search])
+  const filtered = shown.length !== totalCount
   const [form, setForm] = useState(blankForm)
   const [submitting, setSubmitting] = useState(false)
+  const [showAdd, setShowAdd] = useState(false) // the Add athlete pop-up
   const [editingId, setEditingId] = useState(null)
   const [editForm, setEditForm] = useState(null)
 
@@ -31,6 +40,7 @@ export function Roster({ athletes, onAdd, onUpdate, onDelete }) {
         heightInches: form.inches === '' ? null : +form.inches,
       })
       setForm(blankForm)
+      setShowAdd(false)
     } finally {
       setSubmitting(false)
     }
@@ -74,51 +84,77 @@ export function Roster({ athletes, onAdd, onUpdate, onDelete }) {
   }
 
   return (
-    <div>
-      <h2>Roster</h2>
-      <p className="sub">One athlete record — name, height, sport, sex — shared across the app. Enter once, use everywhere.</p>
+    <div className="roster-compact">
+      {/* Toolbar: search · View · Sex · count — one line. */}
+      <div className="panel roster-bar">
+        <label className="field rb-search" style={{ marginBottom: 0 }}>
+          <span className="lab">Search athlete</span>
+          <span style={{ position: 'relative', display: 'block' }}>
+            <input
+              type="search"
+              placeholder="Type a name…"
+              autoComplete="off"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => e.key === 'Escape' && setSearch('')}
+            />
+          </span>
+        </label>
+        {filterFields}
+        <button className="btn primary rb-add" type="button" onClick={() => setShowAdd(true)}>+ Add</button>
+        <span className="sub rb-count" role="status">
+          {filtered ? `Showing ${shown.length} of ${totalCount}` : `${totalCount} athlete${totalCount !== 1 ? 's' : ''}`}
+        </span>
+      </div>
 
-      <form className="panel" onSubmit={handleAdd} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-        <input
-          placeholder="Athlete name"
-          style={{ width: '160px' }}
-          value={form.name}
-          onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-        />
-        <input
-          placeholder="Sport (e.g. Football)"
-          style={{ width: '150px' }}
-          value={form.sport}
-          onChange={(e) => setForm((f) => ({ ...f, sport: e.target.value }))}
-        />
-        <select style={{ width: '100px' }} value={form.sex} onChange={(e) => setForm((f) => ({ ...f, sex: e.target.value }))}>
-          <option value="">Sex</option>
-          <option value="M">Male</option>
-          <option value="F">Female</option>
-        </select>
-        <input
-          type="number"
-          min="0"
-          max="8"
-          placeholder="ft"
-          style={{ width: '58px' }}
-          value={form.feet}
-          onChange={(e) => setForm((f) => ({ ...f, feet: e.target.value }))}
-        />
-        <input
-          type="number"
-          min="0"
-          max="11"
-          placeholder="in"
-          style={{ width: '58px' }}
-          value={form.inches}
-          onChange={(e) => setForm((f) => ({ ...f, inches: e.target.value }))}
-        />
-        <button className="btn primary" type="submit" disabled={submitting}>
-          + Add
-        </button>
-      </form>
-      <p className="sub">Height feeds the Strength Capacity math. Sport + sex drive the filters above.</p>
+
+      {/* Add athlete pop-up — the same fields the old Add row had. */}
+      {showAdd && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Add athlete" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowAdd(false) }}>
+          <form className="modal-panel roster-add-modal" onSubmit={handleAdd} onKeyDown={(e) => e.key === 'Escape' && setShowAdd(false)}>
+            <h3 style={{ margin: '0 0 12px' }}>Add athlete</h3>
+            <label className="field">
+              <span className="lab">Name</span>
+              <input
+                autoFocus
+                placeholder="Athlete name"
+                value={form.name}
+                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+              />
+            </label>
+            <label className="field">
+              <span className="lab">Sport</span>
+              <input
+                placeholder="e.g. Football"
+                value={form.sport}
+                onChange={(e) => setForm((f) => ({ ...f, sport: e.target.value }))}
+              />
+            </label>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <label className="field" style={{ flex: 1 }}>
+                <span className="lab">Sex</span>
+                <select value={form.sex} onChange={(e) => setForm((f) => ({ ...f, sex: e.target.value }))}>
+                  <option value="">—</option>
+                  <option value="M">Male</option>
+                  <option value="F">Female</option>
+                </select>
+              </label>
+              <label className="field" style={{ flex: '0 0 76px' }} title="Height feeds the Strength Capacity math">
+                <span className="lab">Height ft</span>
+                <input type="number" min="0" max="8" inputMode="numeric" placeholder="ft" value={form.feet} onChange={(e) => setForm((f) => ({ ...f, feet: e.target.value }))} />
+              </label>
+              <label className="field" style={{ flex: '0 0 76px' }} title="Height feeds the Strength Capacity math">
+                <span className="lab">in</span>
+                <input type="number" min="0" max="11" inputMode="numeric" placeholder="in" value={form.inches} onChange={(e) => setForm((f) => ({ ...f, inches: e.target.value }))} />
+              </label>
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 6 }}>
+              <button className="btn ghost" type="button" onClick={() => { setForm(blankForm); setShowAdd(false) }}>Cancel</button>
+              <button className="btn primary" type="submit" disabled={submitting || !form.name.trim()}>{submitting ? 'Adding…' : '+ Add athlete'}</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <div className="panel" style={{ overflowX: 'auto' }}>
       <table>
@@ -133,12 +169,17 @@ export function Roster({ athletes, onAdd, onUpdate, onDelete }) {
           </tr>
         </thead>
         <tbody>
-          {athletes.length === 0 && (
+          {totalCount === 0 && (
             <tr>
-              <td className="sub" colSpan={6}>No athletes yet — add one above.</td>
+              <td className="sub" colSpan={6}>No athletes yet — tap + Add above.</td>
             </tr>
           )}
-          {athletes.map((a) =>
+          {totalCount > 0 && shown.length === 0 && (
+            <tr>
+              <td className="sub" colSpan={6}>{search.trim() ? `No athlete matches "${search.trim()}".` : 'No athletes match these filters.'}</td>
+            </tr>
+          )}
+          {shown.map((a) =>
             editingId === a.id ? (
               <tr key={a.id}>
                 <td>
