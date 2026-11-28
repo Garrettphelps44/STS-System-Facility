@@ -380,6 +380,7 @@ export function FloorLogModule({ active = true }) {
           athlete={activeAthlete}
           program={program}
           date={date}
+          active={active}
           onDone={() => handleSessionDone(activeAthlete)}
         />
       )}

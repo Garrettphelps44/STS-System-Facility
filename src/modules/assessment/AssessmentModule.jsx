@@ -4,6 +4,7 @@ import * as trackerApi from '../tracker/trackerApi'
 import * as api from './assessmentApi'
 import { ASSESS_MOVES, PSC_LIFTS, computePSC } from './assessMoves'
 import { AddPlayerModal } from '../floor-log/AddPlayerModal'
+import { refreshAthleteDayPSCs } from '../floor-log/dayPsc'
 
 function playerLabel(a) {
   return a ? a.name + (a.height_feet != null ? ` — ${a.height_feet}'${a.height_inches || 0}"` : '') : ''
@@ -27,6 +28,7 @@ export function AssessmentModule() {
   const [assessLoading, setAssessLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
+  const [savedNote, setSavedNote] = useState('')
   // The movements that don't count toward the PSC start collapsed — only
   // the main lifts show when an athlete is opened.
   const [showOtherMoves, setShowOtherMoves] = useState(false)
@@ -60,6 +62,7 @@ export function AssessmentModule() {
     let active = true
     setAssessLoading(true)
     setNotice('')
+    setSavedNote('')
     api.fetchAssessment(facilityId, activeAthlete.id)
       .then((a) => {
         if (!active) return
@@ -82,10 +85,19 @@ export function AssessmentModule() {
     if (psc == null) { setNotice('Enter a working weight for at least one of the PSC lifts (marked PSC).'); return }
     setSaving(true)
     setNotice('')
+    setSavedNote('')
     try {
       const assessedOn = new Date().toISOString().slice(0, 10)
       const saved = await api.saveAssessment(facilityId, activeAthlete.id, { psc, weights, refPerDay: PSC_LIFTS.length, assessedOn })
       setAssessment(saved)
+      // A re-test carries straight into Floor Log: this week's and later
+      // already-opened days get the new PSC (past weeks keep theirs).
+      try {
+        const n = await refreshAthleteDayPSCs(facilityId, activeAthlete)
+        setSavedNote(n ? `Floor Log updated: ${n === 1 ? '1 day' : `${n} days`} from this week on ${n === 1 ? 'uses' : 'use'} the new PSC.` : '')
+      } catch (err) {
+        setSavedNote(`Saved, but Floor Log days weren't updated (${err.message}) — use ↻ in Floor Log.`)
+      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -198,6 +210,7 @@ export function AssessmentModule() {
 
           {notice && <p className="error-text" role="alert">{notice}</p>}
           <button className="btn primary" type="button" onClick={handleCompute} disabled={saving}>Compute &amp; Save PSC</button>
+          {savedNote && <p className="sub" role="status" style={{ marginTop: 12, color: 'var(--green)' }}>{savedNote}</p>}
           {assessment?.psc != null && (
             <p className="sub" style={{ marginTop: 12 }}>Weekly PSC saved for <b style={{ color: 'var(--white)' }}>{activeAthlete.name}</b>: {Number(assessment.psc).toFixed(2)}. Floor Log splits it across each training day and prescribes weights to hit it.</p>
           )}

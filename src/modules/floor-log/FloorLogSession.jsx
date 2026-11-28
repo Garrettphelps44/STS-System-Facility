@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './floorLogApi'
 import * as assessmentApi from '../assessment/assessmentApi'
 import { programDays, resolveDaySession } from './floorEngine'
-import { athleteWeekTotals, planAutoFill, priorWeekWeights, progressedPSC } from './progression'
+import { planAutoFill, priorWeekWeights } from './progression'
+import { computeDayPSC } from './dayPsc'
 import { EXDB, EXNAMES, wkValue } from '../build-program/engine/workload'
 
 function groupLogs(rows) {
@@ -23,24 +24,7 @@ function groupLogs(rows) {
   return [...map.values()].sort((a, b) => a.exercise_index - b.exercise_index)
 }
 
-// This day's PSC from the athlete's current Assessment: a program day gets
-// its share of the week's target (high/low, progressed off logged weeks);
-// a non-program or own session gets an average training day's share.
-// Shared by the first-open auto-fill and the ↻ button so they always agree.
-// Returns { psc, assessment } — psc null when there's no assessment yet.
-async function computeDayPSC(facilityId, athlete, program, date, day) {
-  const assessment = await assessmentApi.fetchAssessment(facilityId, athlete.id)
-  if (assessment?.psc == null) return { psc: null, assessment }
-  if (!day.offday) {
-    const history = await api.fetchAthleteHistory(facilityId, athlete.id)
-    const weekTotals = athleteWeekTotals(history, program, date)
-    return { psc: progressedPSC(assessment.psc, weekTotals, day.week, day.dayIndex, day.trainingDays || 1), assessment }
-  }
-  const trainingDays = Object.values((program?.constraints || {}).days || {}).filter(Boolean).length || 1
-  return { psc: Math.round((assessment.psc / trainingDays) * 100) / 100, assessment }
-}
-
-export function FloorLogSession({ facilityId, athlete, program, date, onDone }) {
+export function FloorLogSession({ facilityId, athlete, program, date, onDone, active = true }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [sessionId, setSessionId] = useState(null)
@@ -143,6 +127,26 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone }) 
   }, [facilityId, athlete.id, athlete.height_feet, athlete.height_inches, program, date])
 
   useEffect(() => { loadSession() }, [loadSession])
+
+  // Floor Log stays mounted while other tabs are up, so a PSC/ASC changed
+  // meanwhile (a re-test in Assessment updates this week's days) would sit
+  // stale on screen — and Done would write the stale PSC back. Re-read
+  // just those two when the tab comes back; sets stay as they are.
+  const wasActive = useRef(active)
+  useEffect(() => {
+    const cameBack = active && !wasActive.current
+    wasActive.current = active
+    if (!cameBack || !sessionId) return
+    let live = true
+    api.ensureSession(facilityId, athlete.id, date)
+      .then((sess) => {
+        if (!live) return
+        setProjected(sess.projected ?? '')
+        setAscOverride(sess.asc_override)
+      })
+      .catch((err) => live && setError(err.message))
+    return () => { live = false }
+  }, [active, sessionId, facilityId, athlete.id, date])
 
   const total = useMemo(() => {
     let t = 0
