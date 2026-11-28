@@ -23,6 +23,23 @@ function groupLogs(rows) {
   return [...map.values()].sort((a, b) => a.exercise_index - b.exercise_index)
 }
 
+// This day's PSC from the athlete's current Assessment: a program day gets
+// its share of the week's target (high/low, progressed off logged weeks);
+// a non-program or own session gets an average training day's share.
+// Shared by the first-open auto-fill and the ↻ button so they always agree.
+// Returns { psc, assessment } — psc null when there's no assessment yet.
+async function computeDayPSC(facilityId, athlete, program, date, day) {
+  const assessment = await assessmentApi.fetchAssessment(facilityId, athlete.id)
+  if (assessment?.psc == null) return { psc: null, assessment }
+  if (!day.offday) {
+    const history = await api.fetchAthleteHistory(facilityId, athlete.id)
+    const weekTotals = athleteWeekTotals(history, program, date)
+    return { psc: progressedPSC(assessment.psc, weekTotals, day.week, day.dayIndex, day.trainingDays || 1), assessment }
+  }
+  const trainingDays = Object.values((program?.constraints || {}).days || {}).filter(Boolean).length || 1
+  return { psc: Math.round((assessment.psc / trainingDays) * 100) / 100, assessment }
+}
+
 export function FloorLogSession({ facilityId, athlete, program, date, onDone }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -78,20 +95,8 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone }) 
       let projectedValue = sess.projected
       if (sess.projected == null && athlete.height_feet != null) {
         try {
-          const assessment = await assessmentApi.fetchAssessment(facilityId, athlete.id)
-          if (assessment?.psc != null) {
-            let psc
-            if (!day.offday) {
-              const history = await api.fetchAthleteHistory(facilityId, athlete.id)
-              const weekTotals = athleteWeekTotals(history, program, date)
-              psc = progressedPSC(assessment.psc, weekTotals, day.week, day.dayIndex, day.trainingDays || 1)
-            } else {
-              // Off-day (not a program day): the Assessment PSC is a whole
-              // week's workload now, so an extra one-off day gets an
-              // average training day's share of it — not the full week.
-              const trainingDays = Object.values((program?.constraints || {}).days || {}).filter(Boolean).length || 1
-              psc = Math.round((assessment.psc / trainingDays) * 100) / 100
-            }
+          const { psc, assessment } = await computeDayPSC(facilityId, athlete, program, date, day)
+          if (psc != null) {
             projectedValue = psc
             await api.updateSession(sess.id, { projected: psc })
 
@@ -221,6 +226,30 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone }) 
     api.updateSession(sessionId, { asc_override: next }).catch((err) => setError(err.message))
   }
 
+  // ↻: re-calculate this day's PSC from the athlete's current Assessment
+  // (e.g. after a re-test, or a day opened under older PSC math). Only the
+  // PSC changes — logged sets, weights and the ASC are left alone.
+  const [recalcing, setRecalcing] = useState(false)
+  const [recalcNote, setRecalcNote] = useState('')
+  async function handleRecalcPSC() {
+    if (!sessionId || !ctx) return
+    setRecalcing(true)
+    setRecalcNote('')
+    try {
+      const { psc } = await computeDayPSC(facilityId, athlete, program, date, ctx)
+      if (psc == null) { setRecalcNote('No assessment yet'); return }
+      const before = projected === '' || projected == null ? null : Number(projected)
+      setProjected(psc)
+      await api.updateSession(sessionId, { projected: psc })
+      setRecalcNote(before === psc ? 'Already current' : `Updated${before != null ? ` from ${before}` : ''}`)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setRecalcing(false)
+      setTimeout(() => setRecalcNote(''), 4000)
+    }
+  }
+
   function handleProjectedChange(raw) {
     setProjected(raw)
     api.updateSession(sessionId, { projected: raw === '' ? null : +raw }).catch((err) => setError(err.message))
@@ -313,17 +342,32 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone }) 
               {ascDisp.toFixed(2)}
             </b>
           </div>
-          <label className="field" style={{ marginBottom: 0 }}>
-            <span className="lab">PSC</span>
-            <input
-              type="number"
-              step="any"
-              placeholder="—"
-              value={projected}
-              onChange={(e) => handleProjectedChange(e.target.value)}
-              style={{ width: 120, ...(over ? { borderColor: 'var(--gold)' } : {}) }}
-            />
-          </label>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label className="lab" htmlFor="floor-psc">PSC</label>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input
+                id="floor-psc"
+                type="number"
+                step="any"
+                placeholder="—"
+                value={projected}
+                onChange={(e) => handleProjectedChange(e.target.value)}
+                style={{ width: 120, ...(over ? { borderColor: 'var(--gold)' } : {}) }}
+              />
+              <button
+                className="btn ghost"
+                type="button"
+                onClick={handleRecalcPSC}
+                disabled={recalcing || athlete.height_feet == null}
+                title="Re-calculate this day's PSC from the current Assessment (logged sets aren't touched)"
+                aria-label="Re-calculate PSC from the Assessment"
+                style={{ padding: '6px 10px', fontSize: 16, lineHeight: 1 }}
+              >
+                {recalcing ? '…' : '↻'}
+              </button>
+            </div>
+            {recalcNote && <small className="sub" role="status">{recalcNote}</small>}
+          </div>
         </div>
 
         {programDays(program).length > 0 && ctx.week != null && (
