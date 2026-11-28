@@ -7,6 +7,7 @@ import { AddPlayerModal } from './AddPlayerModal'
 import { FloorLogSession } from './FloorLogSession'
 import * as floorLogApi from './floorLogApi'
 import * as attendanceApi from '../attendance/attendanceApi'
+import { syncAssessmentPSCs } from '../assessment/assessmentApi'
 
 function playerLabel(a) {
   return a ? a.name + (a.height_feet != null ? ` — ${a.height_feet}'${a.height_inches || 0}"` : '') : ''
@@ -58,6 +59,9 @@ export function FloorLogModule({ active = true }) {
       setLoading(true)
       setError('')
       try {
+        // Saved PSCs brought up to the current formula before any session
+        // reads one (sessions only render after this load finishes).
+        await syncAssessmentPSCs(facilityId)
         const [progs, aths, tms] = await Promise.all([
           buildProgramApi.fetchPrograms(facilityId),
           trackerApi.fetchAthletes(facilityId),

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import * as trackerApi from '../tracker/trackerApi'
 import * as api from './assessmentApi'
-import { ASSESS_MOVES, computePSC } from './assessMoves'
+import { ASSESS_MOVES, PSC_LIFTS, computePSC } from './assessMoves'
 import { AddPlayerModal } from '../floor-log/AddPlayerModal'
 
 function playerLabel(a) {
@@ -27,12 +27,17 @@ export function AssessmentModule() {
   const [assessLoading, setAssessLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
+  // The movements that don't count toward the PSC start collapsed — only
+  // the main lifts show when an athlete is opened.
+  const [showOtherMoves, setShowOtherMoves] = useState(false)
 
   const refreshAthletes = async () => setAthletes(await trackerApi.fetchAthletes(facilityId))
 
   useEffect(() => {
     let active = true
-    trackerApi.fetchAthletes(facilityId)
+    // Bring every saved PSC up to the current formula before showing any.
+    api.syncAssessmentPSCs(facilityId)
+      .then(() => trackerApi.fetchAthletes(facilityId))
       .then((a) => { if (active) { setAthletes(a); setLoading(false) } })
       .catch((err) => { if (active) { setError(err.message); setLoading(false) } })
     return () => { active = false }
@@ -74,18 +79,41 @@ export function AssessmentModule() {
     const weights = {}
     Object.entries(weightInputs).forEach(([key, v]) => { if (v !== '') weights[key] = +v })
     const psc = computePSC(weights, activeAthlete.height_feet, activeAthlete.height_inches)
-    if (psc == null) { setNotice('Enter at least one working weight.'); return }
+    if (psc == null) { setNotice('Enter a working weight for at least one of the PSC lifts (marked PSC).'); return }
     setSaving(true)
     setNotice('')
     try {
       const assessedOn = new Date().toISOString().slice(0, 10)
-      const saved = await api.saveAssessment(facilityId, activeAthlete.id, { psc, weights, refPerDay: 5, assessedOn })
+      const saved = await api.saveAssessment(facilityId, activeAthlete.id, { psc, weights, refPerDay: PSC_LIFTS.length, assessedOn })
       setAssessment(saved)
     } catch (err) {
       setError(err.message)
     } finally {
       setSaving(false)
     }
+  }
+
+  const otherMoves = ASSESS_MOVES.filter((m) => !m.countsTowardPSC)
+  const otherFilled = otherMoves.filter((m) => weightInputs[m.key] !== '' && weightInputs[m.key] != null && +weightInputs[m.key] > 0).length
+
+  function renderMoveRow(m) {
+    return (
+      <tr key={m.key}>
+        <td>{m.label}{m.countsTowardPSC && <small style={{ color: 'var(--green)', fontWeight: 800, marginLeft: 6 }}>PSC</small>}</td>
+        <td>{m.reps}</td>
+        <td>
+          <input
+            type="number"
+            step="5"
+            min="0"
+            inputMode="numeric"
+            placeholder="lbs"
+            value={weightInputs[m.key] ?? ''}
+            onChange={(e) => setWeightInputs((w) => ({ ...w, [m.key]: e.target.value }))}
+          />
+        </td>
+      </tr>
+    )
   }
 
   if (loading) return <p className="sub">Loading Assessment…</p>
@@ -140,7 +168,7 @@ export function AssessmentModule() {
       {activeAthlete && !assessLoading && (
         <div className="panel">
           {activeAthlete.height_feet == null && <p className="sub">Set {activeAthlete.name}'s height in the Roster (Tracker) — the PSC math needs it.</p>}
-          <p className="eyebrow" style={{ marginBottom: 2 }}>PSC</p>
+          <p className="eyebrow" style={{ marginBottom: 2 }}>PSC · weekly</p>
           <h2 style={{ marginBottom: 4 }}>{assessment?.psc != null ? Number(assessment.psc).toFixed(2) : '—'}</h2>
           <p className="sub">{activeAthlete.name} · {activeAthlete.height_feet != null ? `${activeAthlete.height_feet}'${activeAthlete.height_inches || 0}"` : 'no height'}{assessment?.assessed_on ? ` · assessed ${assessment.assessed_on}` : ''}</p>
 
@@ -149,30 +177,29 @@ export function AssessmentModule() {
               <tr><th>Movement</th><th>Reps</th><th>Working Weight (lbs)</th></tr>
             </thead>
             <tbody>
-              {ASSESS_MOVES.map((m) => (
-                <tr key={m.key}>
-                  <td>{m.label}</td>
-                  <td>{m.reps}</td>
-                  <td>
-                    <input
-                      type="number"
-                      step="5"
-                      min="0"
-                      inputMode="numeric"
-                      placeholder="lbs"
-                      value={weightInputs[m.key] ?? ''}
-                      onChange={(e) => setWeightInputs((w) => ({ ...w, [m.key]: e.target.value }))}
-                    />
-                  </td>
-                </tr>
-              ))}
+              {ASSESS_MOVES.filter((m) => m.countsTowardPSC).map(renderMoveRow)}
+              <tr>
+                <td colSpan={3} style={{ padding: '10px 0' }}>
+                  <button
+                    className="btn ghost"
+                    type="button"
+                    aria-expanded={showOtherMoves}
+                    onClick={() => setShowOtherMoves((v) => !v)}
+                    style={{ width: '100%', display: 'flex', justifyContent: 'space-between', gap: 12 }}
+                  >
+                    <span>{showOtherMoves ? '▾' : '▸'} Other movements ({otherMoves.length}) — don't change the PSC</span>
+                    <span style={{ opacity: 0.7, fontWeight: 400 }}>{otherFilled} entered</span>
+                  </button>
+                </td>
+              </tr>
+              {showOtherMoves && otherMoves.map(renderMoveRow)}
             </tbody>
           </table>
 
           {notice && <p className="error-text" role="alert">{notice}</p>}
           <button className="btn primary" type="button" onClick={handleCompute} disabled={saving}>Compute &amp; Save PSC</button>
           {assessment?.psc != null && (
-            <p className="sub" style={{ marginTop: 12 }}>PSC saved for <b style={{ color: 'var(--white)' }}>{activeAthlete.name}</b>: {Number(assessment.psc).toFixed(2)}. Floor Log will auto-fill this PSC and prescribe weights to hit it.</p>
+            <p className="sub" style={{ marginTop: 12 }}>Weekly PSC saved for <b style={{ color: 'var(--white)' }}>{activeAthlete.name}</b>: {Number(assessment.psc).toFixed(2)}. Floor Log splits it across each training day and prescribes weights to hit it.</p>
           )}
         </div>
       )}

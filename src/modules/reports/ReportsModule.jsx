@@ -4,6 +4,7 @@ import * as trackerApi from '../tracker/trackerApi'
 import * as api from './reportsApi'
 import { buildReport } from './reportBuilder'
 import { ReportCard } from './ReportCard'
+import { syncAssessmentPSCs } from '../assessment/assessmentApi'
 
 function athleteLabel(a) {
   return a ? a.name + (a.sport ? ` — ${a.sport}` : '') : ''
@@ -43,7 +44,11 @@ export function ReportsModule() {
 
   useEffect(() => {
     let active = true
-    trackerApi.fetchAthletes(facilityId)
+    // Coaches/owners: bring saved PSCs up to the current formula first, so
+    // the report's strength benchmark (and any share link) matches Floor
+    // Log. Athletes can't write assessments; they see what's saved.
+    ;(isAthlete ? Promise.resolve() : syncAssessmentPSCs(facilityId))
+      .then(() => trackerApi.fetchAthletes(facilityId))
       .then((a) => {
         if (!active) return
         setAthletes(a)
@@ -52,7 +57,7 @@ export function ReportsModule() {
       .catch((err) => active && setError(err.message))
       .finally(() => active && setLoading(false))
     return () => { active = false }
-  }, [facilityId])
+  }, [facilityId, isAthlete])
 
   useEffect(() => {
     if (!selectedId) { setReport(null); return }

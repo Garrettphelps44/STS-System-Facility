@@ -9,7 +9,19 @@ import { EXDB, wkMatch, wkValue } from '../build-program/engine/workload'
 import { setsRepsFrom } from '../floor-log/floorEngine'
 
 const ASSESS_POOLS = ['mainStrength', 'main2Strength', 'accStrength', 'durability', 'arms']
-export const ASSESS_REF_PER_DAY = 5
+
+// The lifts that make up the PSC — the athlete's whole week of strength
+// work (Garrett's call). Only these count: the accessory/arm movements
+// score near zero on the workload formula (tiny coefficients, light
+// weights), so averaging them in dragged a strong athlete's PSC from ~218
+// down to ~60. Every other movement is still entered and saved — Floor
+// Log uses those weights to pre-fill working sets — it just doesn't move
+// the PSC.
+export const PSC_LIFTS = ['back squat', 'front squat', 'trap bar deadlift', 'conventional deadlift', 'bb rdl', 'bb bench press']
+
+// BB bench isn't in any assessment pool, so it's added here at the same
+// scheme as the other main barbell lifts (4x2, tempo 1000).
+const EXTRA_MOVES = [{ key: 'bb bench press', label: 'BB Bench Press', sets: 4, reps: 2, tempo: '1000' }]
 
 export const ASSESS_MOVES = (() => {
   const seen = new Set()
@@ -24,25 +36,39 @@ export const ASSESS_MOVES = (() => {
       out.push({ key, label: m.n, sets: sets || 3, reps: reps || 8, tempo })
     })
   })
+  EXTRA_MOVES.forEach((m) => { if (EXDB[m.key] != null && !seen.has(m.key)) { seen.add(m.key); out.push(m) } })
+  // PSC lifts first, in PSC_LIFTS order, then everything else as before.
+  const rank = (m) => (PSC_LIFTS.includes(m.key) ? PSC_LIFTS.indexOf(m.key) : PSC_LIFTS.length)
   return out
+    .map((m, i) => ({ ...m, countsTowardPSC: PSC_LIFTS.includes(m.key), i }))
+    .sort((a, b) => rank(a) - rank(b) || a.i - b.i)
+    .map(({ i, ...m }) => m)
 })()
 
-// weights: { movementKey: weightLbs }. Returns null if nothing usable
-// was entered (mirrors the reference's "enter at least one working
-// weight" guard).
+function moveValue(m, weight, heightFeet, heightInches) {
+  let v = 0
+  for (let si = 1; si <= m.sets; si++) {
+    const x = wkValue(m.key, heightFeet, heightInches, si, weight, m.reps, m.tempo)
+    if (x != null) v += x
+  }
+  return v
+}
+
+// Weekly PSC = the total of the PSC lifts entered (each lift's workload
+// across its sets). A lift left blank adds nothing — it isn't estimated,
+// since the lifts score very differently (a bench is a fraction of a trap
+// bar pull). Floor Log splits this across the program's training days
+// (high/low) and progresses it week to week. weights: { movementKey:
+// weightLbs }; returns null if no PSC lift was entered.
 export function computePSC(weights, heightFeet, heightInches) {
   const avs = []
   ASSESS_MOVES.forEach((m) => {
-    const w = weights[m.key]
+    if (!m.countsTowardPSC) return
+    const w = weights?.[m.key]
     if (w == null || isNaN(w) || w <= 0) return
-    let av = 0
-    for (let si = 1; si <= m.sets; si++) {
-      const v = wkValue(m.key, heightFeet, heightInches, si, w, m.reps, m.tempo)
-      if (v != null) av += v
-    }
+    const av = moveValue(m, +w, heightFeet, heightInches)
     if (av > 0) avs.push(av)
   })
   if (!avs.length) return null
-  const mean = avs.reduce((a, b) => a + b, 0) / avs.length
-  return Math.round(mean * ASSESS_REF_PER_DAY * 100) / 100
+  return Math.round(avs.reduce((a, b) => a + b, 0) * 100) / 100
 }

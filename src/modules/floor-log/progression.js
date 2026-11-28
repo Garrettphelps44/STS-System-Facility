@@ -7,9 +7,9 @@ import { buildCalMap } from '../build-program/calendar'
 import { wkValue } from '../build-program/engine/workload'
 import { isBarbellMovement, roundPlate, weekOfDate } from './floorEngine'
 
-const PROG_RATE = 0.02
-const AC_LO = 1.05
-const AC_HI = 1.20
+const PROG_RATE = 0.02 // each week's total ~2% above the last (Garrett: 1-2%)
+const AC_LO = 1.0 // never below the trailing 4-week average…
+const AC_HI = 1.20 // …or more than 20% above it
 
 // Intensity wave within a week (High/Moderate/Light), normalized so the
 // week's shares always sum to 1 — e.g. a 5-day week runs H M L M H.
@@ -54,16 +54,18 @@ export function athleteWeekTotals(history, program, exceptDate) {
 }
 
 // Weekly workload target. The Assessment's PSC IS the whole week's
-// cumulative workload — Garrett's call, which deliberately replaces the
-// reference's per-day reading (`psc * D`): a 4-day program splits one
-// PSC across its four days (see dayShares), it doesn't get four of them.
-// Until the athlete has real logged data from an earlier week, every
-// week holds at exactly that number — no progression is made up out of
-// nothing. Once an earlier week has data: week 2+ progresses ~2%/week
-// off the prior week, clamped to stay within 1.05-1.20x the trailing
-// 4-week average (treating an unlogged week as zero, so a layoff drags
-// the target down for a safe deload). The 4 weeks "before" the program
-// are implicitly seeded at the assessed level via wkTotal(w<=0).
+// cumulative workload — the total of the main PSC lifts (assessMoves.js),
+// Garrett's call: a 4-day program splits one PSC across its four days
+// (see dayShares), it doesn't get four of them. Until the athlete has
+// real logged data from an earlier week, every week holds at exactly that
+// number — no progression is made up out of nothing. Once an earlier week
+// has data: the week's total grows 2% over the prior week's logged total,
+// kept between 1.0x and 1.20x the trailing 4-week average (so a light
+// week rebuilds toward the average rather than off the dip, and an
+// unlogged week counts as zero, letting a layoff drag the target down for
+// a safe deload). The reference's 1.05x floor is gone — it forced at
+// least +5%/week, not the 1-2% Garrett wants. The 4 weeks "before" the
+// program are implicitly seeded at the assessed level via wkTotal(w<=0).
 export function weekTargetTotal(psc, weekTotals, week) {
   const seedWeekly = psc
   if (week <= 1) return seedWeekly
