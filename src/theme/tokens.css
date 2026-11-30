@@ -454,6 +454,15 @@ th {
 .floor-compact .floor-bar .fb-team { flex: 1 1 0; min-width: 0; }
 .floor-compact .floor-bar .fb-date { flex: 0 0 auto; }
 .floor-compact .floor-bar .lab { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Athlete login: name and program shown, not editable. */
+.floor-compact .floor-bar .fb-static {
+  padding: 8px 2px;
+  font-weight: 800;
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .floor-compact .floor-bar select,
 .floor-compact .floor-bar input { width: 100%; min-width: 0; }
 
@@ -673,6 +682,31 @@ th {
   border-radius: var(--radius);
   font-size: 13px;
 }
+
+/* Invite panel — athlete picker (roster search list). */
+.invite-athlete-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 4px;
+  margin: -8px 0 16px;
+  overscroll-behavior: contain;
+}
+.invite-athlete {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: var(--white);
+  font: inherit;
+  padding: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.invite-athlete:hover { background: var(--panel-2); }
+.invite-athlete-new { color: var(--green); font-weight: 700; }
 
 /* Test Database — By test view (phone default): one test, a big box per
    athlete down the list. 18px inputs so iOS doesn't zoom in on focus. */

@@ -113,8 +113,8 @@ export function ReportsModule() {
     <div>
       <div className="no-print">
         <p className="eyebrow">Reports</p>
-        <h2>Athlete Reports</h2>
-        <p className="sub">One page per athlete — testing, attendance, and training progress in one place.</p>
+        <h2>{isAthlete ? 'My Report' : 'Athlete Reports'}</h2>
+        <p className="sub">{isAthlete ? 'Your testing, attendance, and training progress in one place.' : 'One page per athlete — testing, attendance, and training progress in one place.'}</p>
         {error && <p className="error-text" role="alert">{error}</p>}
 
         {!isAthlete && athletes.length > 1 && (

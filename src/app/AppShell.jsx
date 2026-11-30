@@ -19,21 +19,22 @@ const MODE_LABELS = {
   reports: 'Reports',
 }
 
-// Role-based routing per the rebuild plan: owner/coach see every mode,
-// athlete lands on (and is confined to) Reports. This is a UX gate, not
-// the real security boundary — the real one is the RLS policies from
-// Phase 2, already proven in isolation_test.sql. This just makes sure an
-// athlete can't even navigate to a mode whose data they can't read.
+// Role-based routing: owner/coach see every mode; an athlete login gets
+// two tabs, both for themselves only — Floor Log (fill out their own
+// workouts) and Reports (their own report, with the date range). This is a UX gate, not the
+// security boundary — that's RLS (an athlete only reads their own rows and
+// only writes their own Floor Log, migration 0014), proven in
+// isolation_test.sql.
 export function AppShell() {
   const { membership, memberships, switchFacility, signOut } = useAuth()
   const isAthlete = membership.role === 'athlete'
   const isOwner = membership.role === 'owner'
-  const visibleModes = isAthlete ? ['reports'] : MODES
-  const [mode, setMode] = useState(isAthlete ? 'reports' : 'build')
+  const visibleModes = isAthlete ? ['floor', 'reports'] : MODES
+  const [mode, setMode] = useState(isAthlete ? 'floor' : 'build')
   const [inviteOpen, setInviteOpen] = useState(false)
   // 'settings' isn't one of the six locked modules — kept out of MODES/
   // MODE_LABELS entirely, reachable only via the owner-only button below.
-  const activeMode = mode === 'settings' && isOwner ? 'settings' : (visibleModes.includes(mode) ? mode : 'reports')
+  const activeMode = mode === 'settings' && isOwner ? 'settings' : (visibleModes.includes(mode) ? mode : visibleModes[0])
 
   // Floor Log stays mounted once opened — hidden, not unmounted, while
   // another tab is up — so the athletes on the floor, who's selected, the
@@ -41,7 +42,7 @@ export function AppShell() {
   // back. Keyed by facility so switching facilities still starts clean.
   // Every other tab mounts fresh each visit, as before.
   const [floorOpened, setFloorOpened] = useState(false)
-  const keepFloor = !isAthlete && (floorOpened || activeMode === 'floor')
+  const keepFloor = floorOpened || activeMode === 'floor'
   const scrollByMode = useRef({})
 
   function goTo(next) {
@@ -98,7 +99,7 @@ export function AppShell() {
         </div>
       </header>
 
-      <nav className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '0 0 22px' }}>
+      {visibleModes.length > 1 && <nav className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '0 0 22px' }}>
         {visibleModes.map((m) => (
           <button
             className="btn"
@@ -110,7 +111,7 @@ export function AppShell() {
             {MODE_LABELS[m]}
           </button>
         ))}
-      </nav>
+      </nav>}
 
       <main>
         {activeMode === 'settings' ? (

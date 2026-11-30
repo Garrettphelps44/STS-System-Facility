@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import * as trackerApi from '../modules/tracker/trackerApi'
 
 // Owner/coach only — AppShell doesn't render this for the athlete role.
-// An athlete invite needs an athletes row to pin the login to (there's no
-// Tracker/roster module yet to create one ahead of time), so this creates
-// that row itself when the role is 'athlete'. It isn't a roster feature —
-// just enough to make an athlete invite valid.
+// An athlete invite pins the login to one athletes row: pick them from the
+// roster (so the login opens their existing Floor Log history), or create
+// a new athlete if they aren't on it yet. That login then sees only their
+// own Floor Log.
 //
 // Rendered as a modal (same .modal-overlay/.modal-panel pattern as
 // SessionModal etc.), triggered from a compact button in the brandbar
@@ -13,6 +14,20 @@ import { supabase } from '../lib/supabase'
 export function InvitePanel({ facilityId, onClose, onCreated }) {
   const [role, setRole] = useState('coach')
   const [athleteName, setAthleteName] = useState('')
+  const [roster, setRoster] = useState([])
+  const [athletePick, setAthletePick] = useState('') // athlete id, or 'new'
+  const [athleteQuery, setAthleteQuery] = useState('')
+
+  useEffect(() => {
+    let live = true
+    trackerApi.fetchAthletes(facilityId).then((a) => live && setRoster(a)).catch(() => {})
+    return () => { live = false }
+  }, [facilityId])
+  const matches = useMemo(() => {
+    const t = athleteQuery.toLowerCase()
+    return roster.filter((a) => a.name.toLowerCase().includes(t))
+  }, [roster, athleteQuery])
+  const picked = roster.find((a) => a.id === athletePick) || null
   const [link, setLink] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -22,15 +37,17 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
     setError('')
     setLink('')
 
-    if (role === 'athlete' && !athleteName.trim()) {
-      setError("Enter the athlete's name.")
+    if (role === 'athlete' && !picked && !(athletePick === 'new' && athleteName.trim())) {
+      setError(athletePick === 'new' ? "Enter the new athlete's name." : 'Pick the athlete from the roster (or add a new one).')
       return
     }
 
     setSubmitting(true)
     try {
       let athleteId = null
-      if (role === 'athlete') {
+      if (role === 'athlete' && picked) {
+        athleteId = picked.id
+      } else if (role === 'athlete') {
         const { data: athlete, error: athleteError } = await supabase
           .from('athletes')
           .insert({ facility_id: facilityId, name: athleteName.trim() })
@@ -49,6 +66,7 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
 
       setLink(`${window.location.origin}${window.location.pathname}?invite=${invite.token}`)
       setAthleteName('')
+      if (role === 'athlete' && !picked) setRoster(await trackerApi.fetchAthletes(facilityId))
       onCreated?.()
     } catch (err) {
       setError(err.message)
@@ -75,16 +93,44 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
           </select>
         </label>
         {role === 'athlete' && (
-          <label className="field">
-            <span className="lab">Athlete name</span>
-            <input value={athleteName} onChange={(e) => setAthleteName(e.target.value)} />
-          </label>
+          <>
+            <p className="sub" style={{ marginTop: 0 }}>Athletes only get their own Floor Log — they can log their sets, nothing else.</p>
+            <label className="field">
+              <span className="lab">Athlete</span>
+              <input
+                placeholder="Search the roster…"
+                autoComplete="off"
+                value={picked ? picked.name : athleteQuery}
+                onChange={(e) => { setAthleteQuery(e.target.value); setAthletePick('') }}
+                onFocus={() => { if (picked) { setAthleteQuery(''); setAthletePick('') } }}
+              />
+            </label>
+            {!picked && athletePick !== 'new' && (
+              <div className="invite-athlete-list">
+                {matches.slice(0, 50).map((a) => (
+                  <button key={a.id} type="button" className="invite-athlete" onClick={() => { setAthletePick(a.id); setLink('') }}>
+                    {a.name}{a.sport ? <small className="sub"> — {a.sport}</small> : null}
+                  </button>
+                ))}
+                {!matches.length && <div className="sub" style={{ padding: '6px 8px' }}>No one on the roster matches.</div>}
+                <button type="button" className="invite-athlete invite-athlete-new" onClick={() => { setAthletePick('new'); setAthleteName(athleteQuery); setLink('') }}>
+                  + New athlete{athleteQuery ? ` "${athleteQuery}"` : ''} (not on the roster)
+                </button>
+              </div>
+            )}
+            {athletePick === 'new' && (
+              <label className="field">
+                <span className="lab">New athlete name <button type="button" className="tdb-collapse" style={{ color: 'var(--green)', marginLeft: 8 }} onClick={() => setAthletePick('')}>pick from roster instead</button></span>
+                <input autoFocus value={athleteName} onChange={(e) => setAthleteName(e.target.value)} />
+              </label>
+            )}
+          </>
         )}
         {error && <p className="error-text" role="alert">{error}</p>}
         <button className="btn primary" type="submit" disabled={submitting}>Generate invite link</button>
         {link && (
           <p className="sub">
-            Share this link (expires in 14 days): <code>{link}</code>
+            {role === 'athlete' && picked ? <>Send this to <b>{picked.name}</b> — it </> : 'Share this link — it '}expires in 14 days: <code>{link}</code>
           </p>
         )}
       </form>

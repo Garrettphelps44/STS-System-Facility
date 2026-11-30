@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import * as brandingApi from '../modules/branding/brandingApi'
 import { applyBrandingVars } from '../theme/applyBranding'
@@ -15,6 +15,16 @@ const currentFacilityKey = (userId) => `sts_current_facility:${userId}`
 
 const AuthContext = createContext(null)
 
+// redeem_invite / create_facility errors in words a coach or athlete can act on.
+function friendlySetupError(message) {
+  const m = String(message || '')
+  if (/already used/i.test(m)) return 'This invite link has already been used. Ask your coach for a new one.'
+  if (/expired/i.test(m)) return 'This invite link has expired. Ask your coach for a new one.'
+  if (/not found/i.test(m)) return "That invite code wasn't found — check it, or ask your coach for a new link."
+  if (/already a member/i.test(m)) return "You're already part of this facility."
+  return m || 'Something went wrong.'
+}
+
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
   const [memberships, setMemberships] = useState([])
@@ -22,6 +32,11 @@ export function AuthProvider({ children }) {
   const [branding, setBranding] = useState(null)
   const [loading, setLoading] = useState(true)
   const [bootstrapError, setBootstrapError] = useState(null)
+  // True while a session's memberships are being worked out (including the
+  // invite / new-facility step right after signing up), so the app can show
+  // "Setting up…" only while that's actually happening.
+  const [settingUp, setSettingUp] = useState(false)
+  const pendingRun = useRef(null)
 
   const membership = currentFacilityId
     ? memberships.find((m) => m.facilityId === currentFacilityId) ?? null
@@ -49,26 +64,38 @@ export function AuthProvider({ children }) {
   // Runs the signup intent stashed by SignUp.jsx, once a session actually
   // exists. Only fires when the user has no membership yet, so it can't
   // re-fire (or fire for the wrong facility) once someone is already set up.
-  const runPendingSignup = useCallback(async () => {
-    const raw = localStorage.getItem(PENDING_KEY)
-    if (!raw) return
-    let pending
-    try {
-      pending = JSON.parse(raw)
-    } catch {
-      localStorage.removeItem(PENDING_KEY)
-      return
-    }
-    try {
-      if (pending.type === 'create') {
-        await supabase.rpc('create_facility', { p_name: pending.name })
-      } else if (pending.type === 'join') {
-        await supabase.rpc('redeem_invite', { p_token: pending.token })
+  //
+  // supabase-js returns RPC failures as { error } rather than throwing, so
+  // each result is checked — a failed invite ("already used", "expired")
+  // used to be silently dropped, leaving the new login on "Setting up your
+  // account…" forever. Single-flight: getSession and onAuthStateChange both
+  // resolve the same new session, and the invite must only be redeemed once.
+  const runPendingSignup = useCallback(() => {
+    if (pendingRun.current) return pendingRun.current
+    pendingRun.current = (async () => {
+      const raw = localStorage.getItem(PENDING_KEY)
+      if (!raw) return
+      let pending
+      try {
+        pending = JSON.parse(raw)
+      } catch {
+        localStorage.removeItem(PENDING_KEY)
+        return
+      }
+      let result = { error: null }
+      try {
+        if (pending.type === 'create') {
+          result = await supabase.rpc('create_facility', { p_name: pending.name })
+        } else if (pending.type === 'join') {
+          result = await supabase.rpc('redeem_invite', { p_token: pending.token })
+        }
+      } catch (err) {
+        result = { error: err }
       }
       localStorage.removeItem(PENDING_KEY)
-    } catch (err) {
-      setBootstrapError(err.message)
-    }
+      if (result.error) setBootstrapError(friendlySetupError(result.error.message))
+    })().finally(() => { pendingRun.current = null })
+    return pendingRun.current
   }, [])
 
   // Picks which facility should be active: whatever this login last had
@@ -86,13 +113,18 @@ export function AuthProvider({ children }) {
       setCurrentFacilityId(null)
       return
     }
-    let rows = await loadMemberships(nextSession.user.id)
-    if (rows.length === 0 && localStorage.getItem(PENDING_KEY)) {
-      await runPendingSignup()
-      rows = await loadMemberships(nextSession.user.id)
+    setSettingUp(true)
+    try {
+      let rows = await loadMemberships(nextSession.user.id)
+      if (rows.length === 0 && (localStorage.getItem(PENDING_KEY) || pendingRun.current)) {
+        await runPendingSignup()
+        rows = await loadMemberships(nextSession.user.id)
+      }
+      setMemberships(rows)
+      setCurrentFacilityId(pickCurrentFacility(nextSession.user.id, rows))
+    } finally {
+      setSettingUp(false)
     }
-    setMemberships(rows)
-    setCurrentFacilityId(pickCurrentFacility(nextSession.user.id, rows))
   }, [loadMemberships, runPendingSignup, pickCurrentFacility])
 
   useEffect(() => {
@@ -162,6 +194,18 @@ export function AuthProvider({ children }) {
     )
   }, [session, loadMemberships])
 
+  // A signed-in login with no facility (e.g. its invite failed at sign-up)
+  // can enter an invite code here instead of being stuck.
+  const joinWithInvite = useCallback(async (token) => {
+    if (!session) return
+    setBootstrapError(null)
+    const { error } = await supabase.rpc('redeem_invite', { p_token: String(token).trim() })
+    if (error) throw new Error(friendlySetupError(error.message))
+    const rows = await loadMemberships(session.user.id)
+    setMemberships(rows)
+    setCurrentFacilityId(rows[0]?.facilityId ?? null)
+  }, [session, loadMemberships])
+
   const switchFacility = useCallback((facilityId) => {
     if (!session) return
     if (!memberships.some((m) => m.facilityId === facilityId)) return
@@ -180,6 +224,8 @@ export function AuthProvider({ children }) {
         refreshBranding,
         loading,
         bootstrapError,
+        settingUp,
+        joinWithInvite,
         signOut,
         refreshMembership: refreshMemberships,
       }}

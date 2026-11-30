@@ -26,6 +26,9 @@ function loadFloorState(facilityId) {
 export function FloorLogModule({ active = true }) {
   const { membership } = useAuth()
   const facilityId = membership.facilityId
+  // An athlete login logs only themselves: no roster, player search, team
+  // picker or program change — just their own name, program and date.
+  const isAthlete = membership.role === 'athlete'
   const [saved] = useState(() => loadFloorState(facilityId))
 
   // Each athlete has their own program (athletes.program_id); an athlete
@@ -63,12 +66,13 @@ export function FloorLogModule({ active = true }) {
       setError('')
       try {
         // Saved PSCs brought up to the current formula before any session
-        // reads one (sessions only render after this load finishes).
-        await syncAssessmentPSCs(facilityId)
+        // reads one (sessions only render after this load finishes). Coach
+        // only — it rewrites assessments, which an athlete can't.
+        if (!isAthlete) await syncAssessmentPSCs(facilityId)
         const [progs, aths, tms] = await Promise.all([
           buildProgramApi.fetchPrograms(facilityId),
-          trackerApi.fetchAthletes(facilityId),
-          attendanceApi.fetchTeams(facilityId),
+          trackerApi.fetchAthletes(facilityId), // an athlete gets only their own row (RLS)
+          isAthlete ? [] : attendanceApi.fetchTeams(facilityId),
         ])
         if (!active) return
         setPrograms(progs)
@@ -89,7 +93,7 @@ export function FloorLogModule({ active = true }) {
     }
     load()
     return () => { active = false }
-  }, [facilityId])
+  }, [facilityId, isAthlete])
 
   useEffect(() => {
     try { sessionStorage.setItem(floorKey(facilityId), JSON.stringify({ roster, activeId, date, savedOn: todayISO() })) } catch { /* storage unavailable: just not remembered */ }
@@ -108,7 +112,7 @@ export function FloorLogModule({ active = true }) {
     Promise.all([
       buildProgramApi.fetchPrograms(facilityId),
       trackerApi.fetchAthletes(facilityId),
-      attendanceApi.fetchTeams(facilityId),
+      isAthlete ? [] : attendanceApi.fetchTeams(facilityId),
     ]).then(([progs, aths, tms]) => {
       if (!live) return
       setPrograms(progs)
@@ -116,9 +120,11 @@ export function FloorLogModule({ active = true }) {
       setTeams(tms)
     }).catch((err) => live && setGroupNotice(err.message))
     return () => { live = false }
-  }, [active, facilityId])
+  }, [active, facilityId, isAthlete])
 
-  const activeAthlete = useMemo(() => athletes.find((a) => a.id === activeId) || null, [athletes, activeId])
+  // An athlete is always on their own linked record.
+  const currentId = isAthlete ? membership.athleteId : activeId
+  const activeAthlete = useMemo(() => athletes.find((a) => a.id === currentId) || null, [athletes, currentId])
 
   const effectiveProgramId = useMemo(() => {
     const mine = activeAthlete?.program_id
@@ -241,6 +247,11 @@ export function FloorLogModule({ active = true }) {
   // off the floor so it's obvious they're finished (the next athlete on the
   // floor, if any, comes up). Their data stays — reopen them any time.
   function handleSessionDone(athlete) {
+    if (isAthlete) {
+      setDoneNotice(`✓ Saved — ${date}. Nice work.`)
+      setTimeout(() => setDoneNotice(''), 6000)
+      return
+    }
     removeFromRoster(athlete.id)
     setDoneNotice(`✓ ${athlete.name} is done — ${date} saved.`)
     setTimeout(() => setDoneNotice((n) => (n.includes(athlete.name) ? '' : n)), 6000)
@@ -253,7 +264,23 @@ export function FloorLogModule({ active = true }) {
     <div className="floor-compact">
       <h2>Floor Log</h2>
 
-      {/* The athlete bar: one line on a tablet/desktop (wraps on a phone). */}
+      {isAthlete ? (
+        <div className="panel floor-bar">
+          <div className="field fb-player" style={{ marginBottom: 0 }}>
+            <span className="lab">Athlete</span>
+            <div className="fb-static">{activeAthlete ? activeAthlete.name : '—'}</div>
+          </div>
+          <div className="field fb-program" style={{ marginBottom: 0 }}>
+            <span className="lab">Program</span>
+            <div className="fb-static">{programs.find((p) => p.id === effectiveProgramId)?.name || '—'}</div>
+          </div>
+          <label className="field fb-date" style={{ marginBottom: 0 }}>
+            <span className="lab">Date</span>
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </label>
+        </div>
+      ) : (
+      /* The athlete bar: one line on a tablet/desktop (wraps on a phone). */
       <div className="panel floor-bar">
         <label className="field fb-program" style={{ marginBottom: 0 }} title={activeAthlete ? `Program for ${activeAthlete.name}` : 'Pick a player first'}>
           <span className="lab">Program</span>
@@ -334,9 +361,10 @@ export function FloorLogModule({ active = true }) {
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </label>
       </div>
+      )}
       {groupNotice && <p className="sub" role="status">{groupNotice}</p>}
 
-      {roster.length > 0 && (
+      {!isAthlete && roster.length > 0 && (
         <div className="panel" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           {roster.map((id) => {
             const a = athletes.find((x) => x.id === id)
@@ -371,7 +399,9 @@ export function FloorLogModule({ active = true }) {
       )}
 
       {!programs.length && <p className="sub">No program available. Build one in Build Program (or save one) first.</p>}
-      {programs.length > 0 && !activeAthlete && <p className="sub">Add an athlete above to start logging.</p>}
+      {programs.length > 0 && !activeAthlete && (
+        <p className="sub">{isAthlete ? "Your login isn't linked to an athlete yet — ask your coach to re-send your invite." : 'Add an athlete above to start logging.'}</p>
+      )}
       {program && activeAthlete && !date && <p className="sub">Pick a date.</p>}
       {program && activeAthlete && date && (
         <FloorLogSession
@@ -381,6 +411,7 @@ export function FloorLogModule({ active = true }) {
           program={program}
           date={date}
           active={active}
+          coach={!isAthlete}
           onDone={() => handleSessionDone(activeAthlete)}
         />
       )}

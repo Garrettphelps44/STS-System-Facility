@@ -2,11 +2,12 @@ import { useState } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import { SignIn } from './auth/SignIn'
 import { SignUp } from './auth/SignUp'
+import { NoFacility } from './auth/NoFacility'
 import { AppShell } from './app/AppShell'
 import { SharedReportPage } from './modules/reports/SharedReportPage'
 
 function Gate() {
-  const { session, membership, loading, bootstrapError } = useAuth()
+  const { session, membership, loading, settingUp } = useAuth()
   const [screen, setScreen] = useState(
     new URLSearchParams(window.location.search).has('invite') ? 'signup' : 'signin'
   )
@@ -21,12 +22,12 @@ function Gate() {
     )
   }
 
-  if (bootstrapError) {
-    return <p className="wrap error-text" role="alert">Could not finish setting up your account: {bootstrapError}</p>
-  }
-
   if (!membership) {
-    return <p className="wrap sub">Setting up your account…</p>
+    // Still joining / creating the facility → wait. Done and still no
+    // facility (the invite failed, or this login was never invited) → say
+    // why and let them enter an invite code, instead of spinning forever.
+    if (settingUp) return <p className="wrap sub">Setting up your account…</p>
+    return <NoFacility />
   }
 
   return <AppShell />

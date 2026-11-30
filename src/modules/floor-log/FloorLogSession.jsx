@@ -24,7 +24,10 @@ function groupLogs(rows) {
   return [...map.values()].sort((a, b) => a.exercise_index - b.exercise_index)
 }
 
-export function FloorLogSession({ facilityId, athlete, program, date, onDone, active = true }) {
+// coach=false: an athlete logging themselves — they fill in sets, pick the
+// training day and exercises, but the PSC/ASC targets are the coach's
+// (read-only here) and cancelling the whole session stays coach-only.
+export function FloorLogSession({ facilityId, athlete, program, date, onDone, active = true, coach = true }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [sessionId, setSessionId] = useState(null)
@@ -342,10 +345,22 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
         <div className="panel" style={{ flex: '0 0 auto', display: 'flex', gap: 24, alignItems: 'flex-start' }}>
           <div>
             <p className="eyebrow" style={{ marginBottom: 2 }}>ASC</p>
-            <b title="Athlete Strength Capacity — tap to override" onClick={handleAscClick} style={{ cursor: 'pointer', fontSize: 20, color: over ? 'var(--gold)' : 'var(--white)' }}>
+            <b
+              title={coach ? 'Athlete Strength Capacity — tap to override' : 'Your workload so far today'}
+              onClick={coach ? handleAscClick : undefined}
+              style={{ cursor: coach ? 'pointer' : 'default', fontSize: 20, color: over ? 'var(--gold)' : 'var(--white)' }}
+            >
               {ascDisp.toFixed(2)}
             </b>
           </div>
+          {!coach ? (
+            <div>
+              <p className="eyebrow" style={{ marginBottom: 2 }}>PSC</p>
+              <b title="Today's target workload, set from your assessment" style={{ fontSize: 20 }}>
+                {projected === '' || projected == null ? '—' : Number(projected).toFixed(2)}
+              </b>
+            </div>
+          ) : (
           <div className="field" style={{ marginBottom: 0 }}>
             <label className="lab" htmlFor="floor-psc">PSC</label>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -372,6 +387,7 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
             </div>
             {recalcNote && <small className="sub" role="status">{recalcNote}</small>}
           </div>
+          )}
         </div>
 
         {programDays(program).length > 0 && ctx.week != null && (
@@ -415,7 +431,13 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
 
       {ctx.custom && <p className="sub">Own session — search a movement in each box below (add more with <b>+ Next Exercise</b>). Pick a training day above to load the program instead.</p>}
       {ctx.offday && !ctx.custom && <p className="sub">Not a program training day — pick a training day above to load its exercises, or add movements with <b>+ Next Exercise</b>.</p>}
-      {athlete.height_feet == null && <p className="sub">Set {athlete.name}'s height in the Roster (Tracker) — the Strength Capacity math needs it to compute workload.</p>}
+      {athlete.height_feet == null && (
+        <p className="sub">
+          {coach
+            ? `Set ${athlete.name}'s height in the Roster (Tracker) — the Strength Capacity math needs it to compute workload.`
+            : 'Your height isn\'t set yet — ask your coach to add it so your workload can be calculated.'}
+        </p>
+      )}
 
       {slots.map((slot) => {
         const hasCoeff = slot.exercise && EXDB[slot.exercise] != null
@@ -483,7 +505,7 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
       <button className="btn ghost" type="button" onClick={handleAddExercise}>+ Next Exercise</button>
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
         <button className="btn primary" type="button" onClick={handleDone} disabled={finishing}>{finishing ? 'Saving…' : 'Done'}</button>
-        <button className="btn ghost" type="button" onClick={handleCancel}>Cancel</button>
+        {coach && <button className="btn ghost" type="button" onClick={handleCancel}>Cancel</button>}
       </div>
     </div>
   )

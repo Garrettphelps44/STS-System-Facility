@@ -676,6 +676,104 @@ begin;
   end $$;
 commit;
 
+-- 3ae. Added with 0014: positive — athlete A CAN open (insert) their own Floor Log session.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.floor_sessions (facility_id, athlete_id, date) values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1111111-0000-0000-0000-000000000001', current_date + 1);
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A can open own floor session', true, 'write succeeded');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A can open own floor session', false, 'write was rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3af. Added with 0014: positive — athlete A CAN log a set in their own session.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.floor_logs (facility_id, athlete_id, session_id, exercise_index, exercise, set_index, weight, reps) values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1111111-0000-0000-0000-000000000001', 'a7111111-0000-0000-0000-000000000001', 0, 'Back Squat', 1, 235, 5);
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A can log a set in own session', true, 'write succeeded');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A can log a set in own session', false, 'write was rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3ag. Added with 0014: negative — athlete A cannot open a session for teammate A2.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.floor_sessions (facility_id, athlete_id, date) values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a2222222-0000-0000-0000-000000000002', current_date + 2);
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot open a teammate''s floor session', false, 'write succeeded — RLS did not block it');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot open a teammate''s floor session', true, 'write correctly rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3ah. Added with 0014: negative — athlete A cannot slip a set (tagged as their own) into teammate A2's session.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.floor_logs (facility_id, athlete_id, session_id, exercise_index, exercise, set_index, weight, reps) values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1111111-0000-0000-0000-000000000001', 'a7222222-0000-0000-0000-000000000002', 0, 'Back Squat', 1, 999, 1);
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot log into a teammate''s session', false, 'write succeeded — RLS did not block it');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot log into a teammate''s session', true, 'write correctly rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3ai. Added with 0014: athlete A's UPDATE of teammate A2's set changes
+--      nothing (RLS hides the row, so 0 rows are touched).
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.floor_logs set weight = 999 where athlete_id = 'a2222222-0000-0000-0000-000000000002';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot edit a teammate''s sets', n = 0, n || ' row(s) updated');
+  end $$;
+commit;
+
+-- 3aj. Added with 0014: athlete A cannot delete their own whole session
+--      (cancelling a session stays coach-only) — 0 rows deleted.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    delete from public.floor_sessions where id = 'a7111111-0000-0000-0000-000000000001';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot delete a floor session', n = 0, n || ' row(s) deleted');
+  end $$;
+commit;
+
 -- ---------------------------------------------------------------------
 -- 4. Report — back on the elevated connection role.
 -- ---------------------------------------------------------------------
