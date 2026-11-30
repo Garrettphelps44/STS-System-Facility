@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import * as trackerApi from '../tracker/trackerApi'
+import * as buildProgramApi from '../build-program/buildProgramApi'
+import * as floorLogApi from '../floor-log/floorLogApi'
 import * as api from './attendanceApi'
 import {
   addDaysISO, dateTotal, dispDate, findAthleteByName,
@@ -21,6 +23,9 @@ export function AttendanceModule() {
 
   const [athletes, setAthletes] = useState([])
   const [teams, setTeams] = useState([])
+  const [programs, setPrograms] = useState([]) // newest first — [0] is the facility default
+  const [teamProgram, setTeamProgram] = useState(null) // { teamId, programId } waiting on Apply
+  const [notice, setNotice] = useState('')
   const [records, setRecords] = useState([])
   // The grid shows one whole week at a time — all 7 days, Sunday to
   // Saturday — starting on the current week, so roll can be taken on any
@@ -45,13 +50,15 @@ export function AttendanceModule() {
       setLoading(true)
       setError('')
       try {
-        const [a, t, r] = await Promise.all([
+        const [a, t, r, p] = await Promise.all([
           trackerApi.fetchAthletes(facilityId),
           api.fetchTeams(facilityId),
           api.fetchAttendance(facilityId),
+          buildProgramApi.fetchPrograms(facilityId),
         ])
         if (!active) return
         setAthletes(a)
+        setPrograms(p)
         setTeams(t)
         setRecords(r)
       } catch (err) {
@@ -111,6 +118,55 @@ export function AttendanceModule() {
       setError(err.message)
       refreshRecords()
     }
+  }
+
+  // ---------- programs ----------
+
+  // Same rule as Floor Log: an athlete's own program, or the facility
+  // default (newest program) when they have none or theirs was deleted.
+  const defaultProgramId = programs[0]?.id || ''
+  const programOf = useCallback((a) => (
+    a?.program_id && programs.some((p) => p.id === a.program_id) ? a.program_id : defaultProgramId
+  ), [programs, defaultProgramId])
+  const programName = (id) => programs.find((p) => p.id === id)?.name || 'that program'
+
+  // The team's program when every member is on the same one, else ''
+  // (mixed). Empty team → ''.
+  function teamProgramId(team) {
+    const ids = [...new Set(team.members.map((id) => athletes.find((a) => a.id === id)).filter(Boolean).map(programOf))]
+    return ids.length === 1 ? ids[0] : ''
+  }
+
+  // Writes program_id (pinning it — someone on the default stays put when a
+  // newer program is built later). Upcoming Floor Log sessions not logged
+  // yet re-seed from the new program; logged ones are kept as logged.
+  async function assignProgram(athleteIds, programId, who) {
+    const targets = athleteIds.filter((id) => athletes.find((a) => a.id === id)?.program_id !== programId)
+    setError('')
+    setNotice('')
+    try {
+      await trackerApi.setAthletesProgram(targets, programId)
+      const { kept } = await floorLogApi.resetUnloggedSessions(targets, todayISO())
+      await refreshAthletes()
+      const keptNames = kept.map((id) => athletes.find((a) => a.id === id)?.name).filter(Boolean)
+      setNotice(`${who} → ${programName(programId)}.` + (keptNames.length
+        ? ` Already logged today: ${keptNames.join(', ')} — that session stays as logged; the new program starts with their next one.`
+        : ''))
+    } catch (err) {
+      setError(err.message)
+      refreshAthletes()
+      throw err
+    }
+  }
+
+  async function applyTeamProgram() {
+    const team = teams.find((t) => t.id === teamProgram?.teamId)
+    if (!team) return setTeamProgram(null)
+    const ids = team.members.filter((id) => athletes.some((a) => a.id === id))
+    try {
+      await assignProgram(ids, teamProgram.programId, `${team.name} (${ids.length} athlete${ids.length !== 1 ? 's' : ''})`)
+    } catch { /* shown above */ }
+    setTeamProgram(null)
   }
 
   // ---------- team / roster mutations ----------
@@ -217,6 +273,12 @@ export function AttendanceModule() {
       <h2>Attendance</h2>
       <p className="sub">Tap a cell to take roll for that team and day.</p>
       {error && <p className="error-text" role="alert">{error}</p>}
+      {notice && (
+        <p className="att-notice" role="status">
+          ✓ {notice}
+          <button className="tdb-collapse" type="button" onClick={() => setNotice('')} aria-label="Dismiss">✕</button>
+        </p>
+      )}
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
         <button className="btn ghost" type="button" onClick={handleAddTeam}>+ Team</button>
@@ -248,6 +310,20 @@ export function AttendanceModule() {
         </div>
       )}
 
+      {teamProgram && (() => {
+        const team = teams.find((t) => t.id === teamProgram.teamId)
+        const n = team ? team.members.filter((id) => athletes.some((a) => a.id === id)).length : 0
+        return (
+          <div className="att-confirm" role="alertdialog" aria-label="Change team program">
+            <span>Put all <b>{n}</b> {team?.name} athlete{n !== 1 ? 's' : ''} on <b>{programName(teamProgram.programId)}</b>?</span>
+            <span style={{ display: 'flex', gap: 8 }}>
+              <button className="btn ghost" type="button" onClick={() => setTeamProgram(null)}>Cancel</button>
+              <button className="btn primary" type="button" onClick={applyTeamProgram}>Apply to team</button>
+            </span>
+          </div>
+        )
+      })()}
+
       {teams.length > 0 && (
         <div className="panel" style={{ overflowX: 'auto' }}>
           <table className="table-compact">
@@ -275,6 +351,19 @@ export function AttendanceModule() {
                     <button className="btn ghost" type="button" onClick={() => handleRenameTeam(team)}>{team.name}</button>
                     <button className="btn ghost" style={{ padding: '4px 6px' }} type="button" onClick={() => setReportTeamId(team.id)} aria-label={`${team.name} report`}>📊</button>
                     <button className="btn ghost" style={{ padding: '4px 6px' }} type="button" onClick={() => handleDeleteTeam(team)} aria-label={`Delete ${team.name}`}>✕</button>
+                    {programs.length > 0 && (
+                      <select
+                        className="att-program"
+                        aria-label={`${team.name} program`}
+                        title="Assign one program to everyone on this team"
+                        disabled={!team.members.length}
+                        value={teamProgram?.teamId === team.id ? teamProgram.programId : teamProgramId(team)}
+                        onChange={(e) => e.target.value && setTeamProgram({ teamId: team.id, programId: e.target.value })}
+                      >
+                        <option value="">{team.members.length ? 'Mixed programs — set all…' : 'No athletes yet'}</option>
+                        {programs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </select>
+                    )}
                   </th>
                   {cols.map((d) => {
                     const cnt = presentCount(teamRecords, team.members, d)
@@ -313,6 +402,9 @@ export function AttendanceModule() {
           onAddPlayers={(names, height) => handleAddPlayers(rollCallTeam, names, height)}
           onRemoveMember={(athleteId) => handleRemoveMember(rollCallTeam, athleteId)}
           onUpdateHeight={handleUpdateHeight}
+          programs={programs}
+          programOf={programOf}
+          onSetProgram={(a, programId) => assignProgram([a.id], programId, a.name)}
         />
       )}
 

@@ -13,6 +13,7 @@ function heightLabel(a) {
 export function RollCallModal({
   team, date, athletes, records,
   onClose, onSetStatus, onBulkSetStatus, onClearCell, onAddPlayers, onRemoveMember, onUpdateHeight,
+  programs = [], programOf, onSetProgram,
 }) {
   const [newPlayer, setNewPlayer] = useState('')
   const [feet, setFeet] = useState('')
@@ -113,6 +114,22 @@ export function RollCallModal({
                 <div style={{ flex: 1 }}>
                   <div>{a.name}</div>
                   <div className="sub" style={{ fontSize: 12 }}>{stat}</div>
+                  {programs.length > 0 && (
+                    <div className="att-program-row">
+                      <select
+                        className="att-program att-program-athlete"
+                        aria-label={`${a.name}'s program`}
+                        title="This athlete's program in Floor Log"
+                        value={programOf(a)}
+                        onChange={(e) => { setError(''); onSetProgram(a, e.target.value).catch((err) => setError(err.message)) }}
+                      >
+                        {programs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </select>
+                      {!programs.some((p) => p.id === a.program_id) && (
+                        <span className="sub" title="Not assigned yet — follows the newest program">default</span>
+                      )}
+                    </div>
+                  )}
                   {editingId === a.id && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 }}>
                       <input

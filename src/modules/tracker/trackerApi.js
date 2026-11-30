@@ -36,6 +36,13 @@ export async function updateAthlete(id, patch) {
   if (error) throw error
 }
 
+// One program for several athletes at once (a whole team from Attendance).
+export async function setAthletesProgram(ids, programId) {
+  if (!ids.length) return
+  const { error } = await supabase.from('athletes').update({ program_id: programId }).in('id', ids)
+  if (error) throw error
+}
+
 // Deleting the athlete row cascades (via composite FK ON DELETE CASCADE)
 // to their test_entries, floor_logs, attendance, and any team_members
 // rows automatically — no separate cleanup needed here.
