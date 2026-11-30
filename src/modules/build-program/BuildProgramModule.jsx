@@ -117,6 +117,7 @@ export function BuildProgramModule() {
         />
       ) : (
         <ProgramOutputPage
+          facilityId={facilityId}
           draft={draft}
           onPatch={patchDraft}
           programs={programs}

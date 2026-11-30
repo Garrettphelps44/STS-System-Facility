@@ -1,6 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { SYS } from './engine/systems'
 import { resolveSession } from './engine/session'
+import { addKey, applyEdits, editsAt } from './engine/edits'
+import * as api from './buildProgramApi'
+import * as exercisesApi from './exercisesApi'
+import * as trackerApi from '../tracker/trackerApi'
+import * as floorLogApi from '../floor-log/floorLogApi'
 import { buildCalMap, buildMonthGrid, CAL_WDL, MON3, DOW3 } from './calendar'
 import { DAYS, SKILLS, isoToDate, mondayISO } from './constants'
 import { SessionModal } from './SessionModal'
@@ -8,9 +13,59 @@ import { SessionModal } from './SessionModal'
 // Ported as-is from reference/52weekprogram.html (viewProgram, lines
 // 960-1024) — pills, method-info panel, program switcher, calendar, and
 // the day-click session modal.
-export function ProgramOutputPage({ draft, programs, onLoadProgram, onNewProgram, onSaveStartDate }) {
+const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
+const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+
+export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, onNewProgram, onSaveStartDate }) {
   const [methodOpen, setMethodOpen] = useState(false)
   const [openDateKey, setOpenDateKey] = useState(null)
+
+  // Coach edits (program_edits, 0015) — only for a saved program. "Viewing"
+  // picks whose plan the calendar shows and edits: the whole program, or
+  // one athlete on it (their edits sit on top of the team's).
+  const [edits, setEdits] = useState([])
+  const [editsError, setEditsError] = useState('')
+  const [roster, setRoster] = useState([])
+  const [viewAthleteId, setViewAthleteId] = useState('')
+  const [editNotice, setEditNotice] = useState('')
+
+  const refreshEdits = useCallback(async () => {
+    if (!draft.id) { setEdits([]); return }
+    try {
+      setEdits(await api.fetchProgramEdits(draft.id))
+      setEditsError('')
+    } catch (err) {
+      setEdits([])
+      setEditsError(err.message)
+    }
+  }, [draft.id])
+  useEffect(() => { refreshEdits(); setViewAthleteId(''); setEditNotice('') }, [refreshEdits])
+  useEffect(() => {
+    let live = true
+    trackerApi.fetchAthletes(facilityId).then((a) => live && setRoster(a)).catch(() => {})
+    return () => { live = false }
+  }, [facilityId])
+
+  // The facility's own exercises (0016), listed in every exercise search.
+  const [customExercises, setCustomExercises] = useState([])
+  useEffect(() => {
+    let live = true
+    exercisesApi.fetchCustomExercises(facilityId).then((n) => live && setCustomExercises(n)).catch(() => {})
+    return () => { live = false }
+  }, [facilityId])
+  async function handleAddNewExercise(name) {
+    const saved = await exercisesApi.addCustomExercise(facilityId, name)
+    setCustomExercises(await exercisesApi.fetchCustomExercises(facilityId))
+    return saved
+  }
+
+  // Athletes on this program: their own program, or the facility default
+  // (newest) when they have none — the same rule Floor Log uses.
+  const onProgram = useMemo(() => {
+    const def = programs[0]?.id
+    return roster.filter((a) => (a.program_id && programs.some((p) => p.id === a.program_id) ? a.program_id : def) === draft.id)
+  }, [roster, programs, draft.id])
+  const viewAthlete = onProgram.find((a) => a.id === viewAthleteId) || null
 
   const sys = SYS[draft.system] || SYS.sts
   const activeDays = DAYS.filter((d) => draft.days[d])
@@ -25,12 +80,80 @@ export function ProgramOutputPage({ draft, programs, onLoadProgram, onNewProgram
   const monthGrid = useMemo(() => buildMonthGrid(draft.startDate, calMap), [draft.startDate, calMap])
 
   const openInfo = openDateKey ? calMap[openDateKey] : null
-  const openSession = openInfo ? resolveSession(openInfo.week, openInfo.di, openInfo.type, cx) : null
+  const generated = openInfo ? resolveSession(openInfo.week, openInfo.di, openInfo.type, cx) : null
+  const teamSession = generated ? applyEdits(generated, edits, { dayIndex: openInfo.di }) : null
+  const openSession = generated && viewAthlete ? applyEdits(generated, edits, { dayIndex: openInfo.di, athleteId: viewAthlete.id }) : teamSession
+  // What "back to plan" returns to at this level: the generated day for a
+  // whole-program edit, the team plan for an athlete's.
+  const belowSession = generated ? (viewAthlete ? teamSession : applyEdits(generated, [], { dayIndex: openInfo.di })) : null
   const openDt = openDateKey ? isoToDate(openDateKey) : null
   const openDayName = openDt ? DAYS[(openDt.getDay() + 6) % 7] : null
   const openDateLabel = openDt
     ? `${DOW3[openDt.getDay()]}, ${MON3[openDt.getMonth()]} ${openDt.getDate()} '${String(openDt.getFullYear()).slice(2)}`
     : null
+
+  function spotFor(row) {
+    return {
+      programId: draft.id, athleteId: viewAthlete?.id || null, dayIndex: openInfo.di, week: openInfo.week,
+      blockIndex: row.blockIndex, rowIndex: row.rowIndex, originalEx: row.original,
+    }
+  }
+
+  // After an edit: refresh, then re-seed Floor Log days that were opened but
+  // not logged yet so they pick it up (logged days are never touched).
+  // Warm-up edits don't touch Floor Log (it only carries the lift blocks).
+  async function afterEdit(scope, message, floorLog = true) {
+    await refreshEdits()
+    const from = openDateKey > todayKey() ? openDateKey : todayKey()
+    let kept = []
+    if (floorLog && !(scope === 'day' && openDateKey < todayKey())) {
+      const ids = viewAthlete ? [viewAthlete.id] : onProgram.map((a) => a.id)
+      ;({ kept } = await floorLogApi.resetUnloggedSessions(ids, from, scope === 'day' ? openDateKey : null))
+    }
+    const keptNames = kept.map((id) => roster.find((a) => a.id === id)?.name).filter(Boolean)
+    setEditNotice(message + (keptNames.length
+      ? ` Already logged in Floor Log: ${keptNames.join(', ')} — what's logged stays; the change shows on their next unlogged day.`
+      : ''))
+  }
+
+  const scopeText = (scope) => (scope === 'day' ? 'this day only' : `week ${openInfo.week} on`)
+  const whoText = () => (viewAthlete ? ` for ${viewAthlete.name}` : '')
+
+  async function handleResetRow(row, below, scope) {
+    const spot = spotFor(row)
+    // A one-day reset while a longer edit at this level still covers this
+    // week pins the day back to the plan underneath.
+    const stillCovered = scope === 'day' && editsAt(edits, { ...spot, athleteId: spot.athleteId })
+      .some((e) => !(e.week_from === spot.week && e.week_to === spot.week))
+    await api.resetProgramEdit(facilityId, spot, scope, stillCovered, { exercise: below.ex, vol: below.vol })
+    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: ${below.ex} back to plan${whoText()} (${scopeText(scope)}).`, row.kind === 'lift')
+  }
+
+  async function handleSaveRow(row, below, next, scope) {
+    // Only what differs from the plan underneath is stored.
+    const change = {
+      exercise: sameName(next.exercise, below.wkKey || below.ex) || sameName(next.exercise, below.ex) ? null : next.exercise,
+      vol: next.vol === below.vol ? null : next.vol,
+    }
+    if (change.exercise == null && change.vol == null) return handleResetRow(row, below, scope)
+    await api.saveProgramEdit(facilityId, spotFor(row), scope, change)
+    const name = change.exercise ? change.exercise.charAt(0).toUpperCase() + change.exercise.slice(1) : below.ex
+    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: ${name} · ${next.vol}${whoText()} (${scopeText(scope)}).`, row.kind === 'lift')
+  }
+
+  async function handleAddExercise(block, blockIndex, next, scope) {
+    await api.addDayExercise(facilityId, {
+      programId: draft.id, athleteId: viewAthlete?.id || null, dayIndex: openInfo.di, week: openInfo.week,
+      blockIndex, key: addKey(block),
+    }, scope, next)
+    const name = next.exercise.charAt(0).toUpperCase() + next.exercise.slice(1)
+    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: added ${name} · ${next.vol} to ${block.label}${whoText()} (${scopeText(scope)}).`)
+  }
+
+  async function handleRemoveAdded(row, scope) {
+    await api.removeDayExercise(row.edit, openInfo.week, scope)
+    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: removed ${row.ex}${whoText()} (${scopeText(scope)}).`)
+  }
 
   return (
     <div>
@@ -111,7 +234,32 @@ export function ProgramOutputPage({ draft, programs, onLoadProgram, onNewProgram
           <span className="lab">Start</span>
           <input type="date" value={draft.startDate || ''} onChange={(e) => onSaveStartDate(e.target.value || mondayISO())} />
         </label>
+        {draft.id && (
+          <label className="field" style={{ flex: 1, minWidth: 200, marginBottom: 0 }}>
+            <span className="lab">Viewing</span>
+            <select value={viewAthlete?.id || ''} onChange={(e) => { setViewAthleteId(e.target.value); setEditNotice('') }}>
+              <option value="">Whole program (everyone on it)</option>
+              {onProgram.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+        )}
       </div>
+      {editsError ? null : draft.id ? (
+        <p className="sub pe-hint">
+          {viewAthlete
+            ? <>Showing <b>{viewAthlete.name}</b>'s plan — edits you make apply to them only.</>
+            : <>Tap a day, then ✎ on an exercise to change it or its sets × reps.{onProgram.length ? ' Pick an athlete under Viewing to change just their plan.' : ''}</>}
+        </p>
+      ) : (
+        <p className="sub pe-hint">Save the program to edit its days.</p>
+      )}
+      {editsError && <p className="error-text" role="alert">Edits unavailable: {editsError}</p>}
+      {editNotice && (
+        <p className="att-notice" role="status">
+          ✓ {editNotice}
+          <button className="tdb-collapse" type="button" onClick={() => setEditNotice('')} aria-label="Dismiss">✕</button>
+        </p>
+      )}
 
       <div className="sub" style={{ display: 'flex', gap: 16, margin: '0 0 12px' }}>
         <span style={{ color: '#3b82f6', fontWeight: 700 }}>● Lifting</span>
@@ -173,6 +321,16 @@ export function ProgramOutputPage({ draft, programs, onLoadProgram, onNewProgram
       {openSession && (
         <SessionModal
           session={openSession}
+          belowSession={belowSession}
+          canEdit={!!draft.id && !editsError}
+          level={viewAthlete?.id || null}
+          viewingName={viewAthlete?.name || ''}
+          onSaveRow={handleSaveRow}
+          onResetRow={handleResetRow}
+          onAddExercise={handleAddExercise}
+          onRemoveAdded={handleRemoveAdded}
+          custom={customExercises}
+          onAddNew={handleAddNewExercise}
           dayName={openDayName}
           dateLabel={openDateLabel}
           weekNumber={openInfo.week}

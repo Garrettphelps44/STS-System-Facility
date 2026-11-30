@@ -216,18 +216,20 @@ export async function switchSessionDay(sessionId, dayIndex) {
   if (error) throw error
 }
 
-// After a program change made outside Floor Log (Attendance): sessions
-// from `fromDate` on that were opened but not logged yet are reset so they
+// After a program change made outside Floor Log (Attendance, or an edit
+// on the program calendar): sessions from `fromDate` (to `toDate`) on that were opened but not logged yet are reset so they
 // re-seed from the new program the next time they're opened. Sessions with
 // real sets logged are left exactly as they are — nothing logged is ever
 // cleared from here. Returns the athlete ids whose logged session was kept.
-export async function resetUnloggedSessions(athleteIds, fromDate) {
+export async function resetUnloggedSessions(athleteIds, fromDate, toDate = null) {
   if (!athleteIds.length) return { kept: [] }
-  const { data: sessions, error } = await supabase
+  let q = supabase
     .from('floor_sessions')
     .select('id, athlete_id')
     .in('athlete_id', athleteIds)
     .gte('date', fromDate)
+  if (toDate) q = q.lte('date', toDate)
+  const { data: sessions, error } = await q
   if (error) throw error
   if (!sessions.length) return { kept: [] }
   const { data: logged, error: logErr } = await supabase

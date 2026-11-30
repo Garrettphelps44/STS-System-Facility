@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import * as trackerApi from '../tracker/trackerApi'
 import * as buildProgramApi from '../build-program/buildProgramApi'
+import * as exercisesApi from '../build-program/exercisesApi'
 import { fmtISO } from '../build-program/constants'
 import { AddPlayerModal } from './AddPlayerModal'
 import { FloorLogSession } from './FloorLogSession'
@@ -144,6 +145,39 @@ export function FloorLogModule({ active = true }) {
     }).catch((err) => active && setError(err.message))
     return () => { active = false }
   }, [effectiveProgramId, programCache])
+
+  // The facility's own exercises (0016) for the exercise search; re-read
+  // when the tab comes back. A coach can add one from the search.
+  const [customExercises, setCustomExercises] = useState([])
+  useEffect(() => {
+    if (!active) return
+    let live = true
+    exercisesApi.fetchCustomExercises(facilityId).then((n) => live && setCustomExercises(n)).catch(() => {})
+    return () => { live = false }
+  }, [facilityId, active])
+  async function handleAddNewExercise(name) {
+    const saved = await exercisesApi.addCustomExercise(facilityId, name)
+    setCustomExercises(await exercisesApi.fetchCustomExercises(facilityId))
+    return saved
+  }
+
+  // Coach edits from the program calendar (0015): the whole-program ones
+  // plus this athlete's own. A session isn't shown until the edits for its
+  // program + athlete are in, so a day is never seeded without them.
+  // Re-read when the tab comes back; unchanged edits keep the same array,
+  // so an open session doesn't reload for nothing. If they can't be read
+  // (e.g. migration 0015 not run yet) Floor Log carries on without them.
+  const [edits, setEdits] = useState({ key: '', rows: [] })
+  const editsKey = effectiveProgramId && currentId ? `${effectiveProgramId}|${currentId}` : ''
+  useEffect(() => {
+    if (!editsKey || !active) return
+    let live = true
+    const keep = (rows) => setEdits((cur) => (cur.key === editsKey && JSON.stringify(cur.rows) === JSON.stringify(rows) ? cur : { key: editsKey, rows }))
+    buildProgramApi.fetchProgramEdits(effectiveProgramId, currentId)
+      .then((rows) => live && keep(rows))
+      .catch((err) => { console.warn('Program edits unavailable:', err.message); if (live) keep([]) })
+    return () => { live = false }
+  }, [editsKey, active, effectiveProgramId, currentId])
 
   // Assign a program to the selected athlete only. The session open on
   // screen was built from their old program, so it's reloaded from the
@@ -403,12 +437,15 @@ export function FloorLogModule({ active = true }) {
         <p className="sub">{isAthlete ? "Your login isn't linked to an athlete yet — ask your coach to re-send your invite." : 'Add an athlete above to start logging.'}</p>
       )}
       {program && activeAthlete && !date && <p className="sub">Pick a date.</p>}
-      {program && activeAthlete && date && (
+      {program && activeAthlete && date && edits.key === editsKey && (
         <FloorLogSession
           key={activeAthlete.id + '|' + date}
           facilityId={facilityId}
           athlete={activeAthlete}
           program={program}
+          edits={edits.rows}
+          customExercises={customExercises}
+          onAddNewExercise={isAthlete ? null : handleAddNewExercise}
           date={date}
           active={active}
           coach={!isAthlete}

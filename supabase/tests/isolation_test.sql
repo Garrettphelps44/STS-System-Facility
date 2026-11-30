@@ -130,6 +130,24 @@ values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'Facility A Fall Program', 'sts-v1', '{}'::jsonb, current_date),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'Facility B Fall Program', 'sts-v1', '{}'::jsonb, current_date);
 
+-- Added with 0015: program edits — one whole-program edit per facility,
+-- plus athlete-only edits for A1 (the athlete login's own) and A2 (a teammate).
+insert into public.program_edits (facility_id, program_id, athlete_id, day_index, week_from, week_to, block_index, row_index, original_ex, exercise)
+select p.facility_id, p.id, x.athlete_id::uuid, 0, 1, null, 2, 0, 'Back Squat', 'front squat'
+from public.programs p
+join (values
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', null),
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1111111-0000-0000-0000-000000000001'),
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a2222222-0000-0000-0000-000000000002'),
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', null)
+) as x(facility_id, athlete_id) on p.facility_id = x.facility_id::uuid;
+
+-- Added with 0016: one custom exercise per facility.
+insert into public.custom_exercises (facility_id, name)
+values
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'Facility A Sled Carry'),
+  ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'Facility B Sled Carry');
+
 -- Added Phase 5.5 (0008_facility_branding.sql) — these facilities were
 -- seeded directly above, not through create_facility(), so they need an
 -- explicit branding row the way a real signup would get automatically.
@@ -772,6 +790,131 @@ begin;
     insert into _test_results (check_name, passed, detail)
     values ('athlete A cannot delete a floor session', n = 0, n || ' row(s) deleted');
   end $$;
+commit;
+
+-- 3ak. Added with 0015: owner A reading facility B's program_edits returns nothing.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  insert into _test_results (check_name, passed, detail)
+  select 'owner A cannot read facility B program_edits', count(*) = 0, 'got ' || count(*) || ' row(s)'
+  from public.program_edits where facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+commit;
+
+-- 3al. Added with 0015: owner A cannot write an edit into facility B.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.program_edits (facility_id, program_id, day_index, week_from, block_index, row_index, original_ex, exercise)
+      select facility_id, id, 0, 1, 2, 0, 'Back Squat', 'injected' from public.programs where facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+      if found then
+        insert into _test_results (check_name, passed, detail)
+        values ('owner A cannot write into facility B program_edits', false, 'insert succeeded — RLS did not block it');
+      else
+        insert into _test_results (check_name, passed, detail)
+        values ('owner A cannot write into facility B program_edits', true, 'facility B program not even visible — nothing inserted');
+      end if;
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('owner A cannot write into facility B program_edits', true, 'insert correctly rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3am. Added with 0015: athlete A cannot edit the program (coach-only), even
+--      for themselves.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.program_edits (facility_id, program_id, athlete_id, day_index, week_from, block_index, row_index, original_ex, exercise)
+      select facility_id, id, 'a1111111-0000-0000-0000-000000000001', 0, 1, 2, 0, 'Back Squat', 'athlete edit' from public.programs where facility_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot write program_edits', false, 'insert succeeded — RLS did not block it');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot write program_edits', true, 'insert correctly rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3an. Added with 0015: athlete A cannot see a teammate's athlete-only edits.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  insert into _test_results (check_name, passed, detail)
+  select 'athlete A cannot read a teammate''s program edits', count(*) = 0, 'got ' || count(*) || ' row(s)'
+  from public.program_edits where athlete_id = 'a2222222-0000-0000-0000-000000000002';
+commit;
+
+-- 3ao. Added with 0015: positive — athlete A sees the whole-program edit and
+--      their own (Floor Log needs both to build their day).
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  insert into _test_results (check_name, passed, detail)
+  select 'athlete A can read whole-program and own program edits',
+    count(*) filter (where athlete_id is null) = 1 and count(*) filter (where athlete_id = 'a1111111-0000-0000-0000-000000000001') = 1,
+    count(*) filter (where athlete_id is null) || ' whole-program, ' || count(*) filter (where athlete_id = 'a1111111-0000-0000-0000-000000000001') || ' own'
+  from public.program_edits;
+commit;
+
+-- 3ap. Added with 0016: owner A reading facility B's custom exercises returns nothing.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  insert into _test_results (check_name, passed, detail)
+  select 'owner A cannot read facility B custom_exercises', count(*) = 0, 'got ' || count(*) || ' row(s)'
+  from public.custom_exercises where facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+commit;
+
+-- 3aq. Added with 0016: owner A cannot add an exercise to facility B.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.custom_exercises (facility_id, name) values ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'Injected');
+      insert into _test_results (check_name, passed, detail)
+      values ('owner A cannot write into facility B custom_exercises', false, 'insert succeeded — RLS did not block it');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('owner A cannot write into facility B custom_exercises', true, 'insert correctly rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3ar. Added with 0016: athlete A cannot add to the exercise list (coach-only).
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.custom_exercises (facility_id, name) values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'Athlete Exercise');
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot write custom_exercises', false, 'insert succeeded — RLS did not block it');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot write custom_exercises', true, 'insert correctly rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3as. Added with 0016: positive — athlete A can read their facility's
+--      custom exercises (Floor Log's exercise search lists them).
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  insert into _test_results (check_name, passed, detail)
+  select 'athlete A can read own facility custom_exercises', count(*) = 1, 'got ' || count(*) || ' row(s)'
+  from public.custom_exercises where facility_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 commit;
 
 -- ---------------------------------------------------------------------

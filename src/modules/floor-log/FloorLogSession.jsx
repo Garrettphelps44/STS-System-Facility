@@ -5,6 +5,7 @@ import { programDays, resolveDaySession } from './floorEngine'
 import { planAutoFill, priorWeekWeights } from './progression'
 import { computeDayPSC } from './dayPsc'
 import { EXDB, EXNAMES, wkValue } from '../build-program/engine/workload'
+import { mergeExerciseNames } from '../build-program/exercisesApi'
 
 function groupLogs(rows) {
   const map = new Map()
@@ -27,7 +28,9 @@ function groupLogs(rows) {
 // coach=false: an athlete logging themselves — they fill in sets, pick the
 // training day and exercises, but the PSC/ASC targets are the coach's
 // (read-only here) and cancelling the whole session stays coach-only.
-export function FloorLogSession({ facilityId, athlete, program, date, onDone, active = true, coach = true }) {
+// customExercises: the facility's own (0016) — searchable, no coefficient.
+// onAddNewExercise (coach only): adds a typed name to that list and picks it.
+export function FloorLogSession({ facilityId, athlete, program, edits = null, customExercises = [], onAddNewExercise = null, date, onDone, active = true, coach = true }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [sessionId, setSessionId] = useState(null)
@@ -45,7 +48,7 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
       // The session's program day is the one the coach picked for this
       // athlete (sess.day_index), else whatever the program has on this date.
       const sess = await api.ensureSession(facilityId, athlete.id, date)
-      const scheduled = resolveDaySession(program, date, sess.day_index)
+      const scheduled = resolveDaySession(program, date, sess.day_index, edits, athlete.id)
       let rows = await api.fetchLogs(sess.id)
 
       // First open: a program day gets its program exercises; a day with
@@ -127,7 +130,7 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
     } finally {
       setLoading(false)
     }
-  }, [facilityId, athlete.id, athlete.height_feet, athlete.height_inches, program, date])
+  }, [facilityId, athlete.id, athlete.height_feet, athlete.height_inches, program, edits, date])
 
   useEffect(() => { loadSession() }, [loadSession])
 
@@ -200,6 +203,16 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
     try {
       await api.setSlotExercise(sessionId, slot.exercise_index, name)
       await refresh()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function handleAddNew(slot, name) {
+    setSearch(null)
+    try {
+      const saved = await onAddNewExercise(name)
+      await handlePickExercise(slot, saved)
     } catch (err) {
       setError(err.message)
     }
@@ -441,9 +454,13 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
 
       {slots.map((slot) => {
         const hasCoeff = slot.exercise && EXDB[slot.exercise] != null
+        const isCustom = slot.exercise && !hasCoeff && customExercises.some((n) => n.toLowerCase() === slot.exercise.toLowerCase())
         const disp = slot.exercise ? slot.exercise.charAt(0).toUpperCase() + slot.exercise.slice(1) : ''
         const searching = search && search.exerciseIndex === slot.exercise_index
-        const options = searching ? EXNAMES.filter((n) => n.toLowerCase().includes(search.query.toLowerCase())).slice(0, 250) : []
+        const q = searching ? search.query.trim() : ''
+        const allNames = customExercises.length ? mergeExerciseNames(EXNAMES, customExercises) : EXNAMES
+        const options = searching ? allNames.filter((n) => n.toLowerCase().includes(q.toLowerCase())).slice(0, 250) : []
+        const canAddNew = searching && onAddNewExercise && q && !allNames.some((n) => n.toLowerCase() === q.toLowerCase())
         let sub = 0
         slot.sets.forEach((s) => { if (s.value != null) sub += Number(s.value) })
 
@@ -466,13 +483,19 @@ export function FloorLogSession({ facilityId, athlete, program, date, onDone, ac
                       {n.charAt(0).toUpperCase() + n.slice(1)}
                     </div>
                   ))}
+                  {canAddNew && (
+                    <div className="pe-option pe-add-new" onMouseDown={(e) => { e.preventDefault(); handleAddNew(slot, q) }}>
+                      + Add “{q}” as a new exercise
+                    </div>
+                  )}
                 </div>
               )}
               <button className="btn ghost" type="button" onClick={() => handleRemoveExercise(slot)} title="Remove exercise" aria-label="Remove exercise">✕</button>
             </div>
             <p className="sub" style={{ margin: '4px 0' }}>
               {slot.prescribed ? <>target: <b style={{ color: 'var(--white)' }}>{slot.target || ''}</b> · {slot.prescribed}</> : 'added exercise'}
-              {slot.exercise && !hasCoeff && <span style={{ color: 'var(--gold)' }}> ⚠ pick a listed movement for a coefficient</span>}
+              {isCustom && <span className="sub"> · your exercise — no workload value yet</span>}
+              {slot.exercise && !hasCoeff && !isCustom && <span style={{ color: 'var(--gold)' }}> ⚠ pick a listed movement for a coefficient</span>}
             </p>
 
             <div style={{ overflowX: 'auto' }}>
