@@ -707,6 +707,9 @@ th {
 }
 .invite-athlete:hover { background: var(--panel-2); }
 .invite-athlete-new { color: var(--green); font-weight: 700; }
+.invite-height { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: flex-end; }
+.invite-height .field { flex: 0 0 96px; }
+.invite-height-note { flex: 1 1 100%; margin: -10px 0 14px; font-size: 12px; }
 
 /* Test Database — By test view (phone default): one test, a big box per
    athlete down the list. 18px inputs so iOS doesn't zoom in on focus. */

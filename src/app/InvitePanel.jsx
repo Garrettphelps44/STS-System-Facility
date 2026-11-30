@@ -6,7 +6,8 @@ import * as trackerApi from '../modules/tracker/trackerApi'
 // An athlete invite pins the login to one athletes row: pick them from the
 // roster (so the login opens their existing Floor Log history), or create
 // a new athlete if they aren't on it yet. That login then sees only their
-// own Floor Log.
+// own Floor Log and Report. Height (ft/in) is required here: Floor Log's
+// workload (ASC) math needs it, and an athlete can't set it themselves.
 //
 // Rendered as a modal (same .modal-overlay/.modal-panel pattern as
 // SessionModal etc.), triggered from a compact button in the brandbar
@@ -17,6 +18,8 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
   const [roster, setRoster] = useState([])
   const [athletePick, setAthletePick] = useState('') // athlete id, or 'new'
   const [athleteQuery, setAthleteQuery] = useState('')
+  const [feet, setFeet] = useState('')
+  const [inches, setInches] = useState('')
 
   useEffect(() => {
     let live = true
@@ -28,6 +31,14 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
     return roster.filter((a) => a.name.toLowerCase().includes(t))
   }, [roster, athleteQuery])
   const picked = roster.find((a) => a.id === athletePick) || null
+
+  // Picking someone fills in the height already on their roster record.
+  function pickAthlete(a) {
+    setAthletePick(a.id)
+    setFeet(a.height_feet ?? '')
+    setInches(a.height_feet != null ? (a.height_inches ?? 0) : '')
+    setLink('')
+  }
   const [link, setLink] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -41,19 +52,23 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
       setError(athletePick === 'new' ? "Enter the new athlete's name." : 'Pick the athlete from the roster (or add a new one).')
       return
     }
+    const ft = feet === '' ? null : Number(feet)
+    const inch = inches === '' ? 0 : Number(inches)
+    if (role === 'athlete' && (ft == null || !Number.isInteger(ft) || ft < 3 || ft > 8 || !Number.isInteger(inch) || inch < 0 || inch > 11)) {
+      setError('Enter their height — feet (3–8) and inches (0–11). Floor Log needs it to calculate workload.')
+      return
+    }
 
     setSubmitting(true)
     try {
       let athleteId = null
       if (role === 'athlete' && picked) {
         athleteId = picked.id
+        if (picked.height_feet !== ft || (picked.height_inches ?? 0) !== inch) {
+          await trackerApi.updateAthlete(picked.id, { height_feet: ft, height_inches: inch })
+        }
       } else if (role === 'athlete') {
-        const { data: athlete, error: athleteError } = await supabase
-          .from('athletes')
-          .insert({ facility_id: facilityId, name: athleteName.trim() })
-          .select('id')
-          .single()
-        if (athleteError) throw athleteError
+        const athlete = await trackerApi.addAthlete(facilityId, { name: athleteName, heightFeet: ft, heightInches: inch })
         athleteId = athlete.id
       }
 
@@ -66,7 +81,10 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
 
       setLink(`${window.location.origin}${window.location.pathname}?invite=${invite.token}`)
       setAthleteName('')
-      if (role === 'athlete' && !picked) setRoster(await trackerApi.fetchAthletes(facilityId))
+      if (role === 'athlete') {
+        setRoster(await trackerApi.fetchAthletes(facilityId))
+        setAthletePick(athleteId) // a new athlete is on the roster now — name them below
+      }
       onCreated?.()
     } catch (err) {
       setError(err.message)
@@ -94,7 +112,7 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
         </label>
         {role === 'athlete' && (
           <>
-            <p className="sub" style={{ marginTop: 0 }}>Athletes only get their own Floor Log — they can log their sets, nothing else.</p>
+            <p className="sub" style={{ marginTop: 0 }}>Athletes only get their own Floor Log and Report — they can log their sets, nothing else.</p>
             <label className="field">
               <span className="lab">Athlete</span>
               <input
@@ -108,12 +126,12 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
             {!picked && athletePick !== 'new' && (
               <div className="invite-athlete-list">
                 {matches.slice(0, 50).map((a) => (
-                  <button key={a.id} type="button" className="invite-athlete" onClick={() => { setAthletePick(a.id); setLink('') }}>
+                  <button key={a.id} type="button" className="invite-athlete" onClick={() => pickAthlete(a)}>
                     {a.name}{a.sport ? <small className="sub"> — {a.sport}</small> : null}
                   </button>
                 ))}
                 {!matches.length && <div className="sub" style={{ padding: '6px 8px' }}>No one on the roster matches.</div>}
-                <button type="button" className="invite-athlete invite-athlete-new" onClick={() => { setAthletePick('new'); setAthleteName(athleteQuery); setLink('') }}>
+                <button type="button" className="invite-athlete invite-athlete-new" onClick={() => { setAthletePick('new'); setAthleteName(athleteQuery); setFeet(''); setInches(''); setLink('') }}>
                   + New athlete{athleteQuery ? ` "${athleteQuery}"` : ''} (not on the roster)
                 </button>
               </div>
@@ -123,6 +141,22 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
                 <span className="lab">New athlete name <button type="button" className="tdb-collapse" style={{ color: 'var(--green)', marginLeft: 8 }} onClick={() => setAthletePick('')}>pick from roster instead</button></span>
                 <input autoFocus value={athleteName} onChange={(e) => setAthleteName(e.target.value)} />
               </label>
+            )}
+            {(picked || athletePick === 'new') && (
+              <div className="invite-height">
+                <label className="field">
+                  <span className="lab">Height ft</span>
+                  <input type="number" inputMode="numeric" min={3} max={8} step={1} placeholder="6" value={feet} onChange={(e) => setFeet(e.target.value)} />
+                </label>
+                <label className="field">
+                  <span className="lab">In</span>
+                  <input type="number" inputMode="numeric" min={0} max={11} step={1} placeholder="0" value={inches} onChange={(e) => setInches(e.target.value)} />
+                </label>
+                <p className="sub invite-height-note">
+                  {picked && picked.height_feet == null ? 'Not on their roster record yet — needed for ' : 'Needed for '}
+                  their workload (ASC) in Floor Log.
+                </p>
+              </div>
             )}
           </>
         )}
