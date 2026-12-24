@@ -10,7 +10,7 @@ import { ReferenceModal } from './ReferenceModal'
 // Steps 00-06 per the constraints flow, plus Groups and the 4 static
 // reference panels kept out of the way (collapsed, click to reveal) —
 // neither is one of the primary numbered steps.
-export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSaveAndBuild, saving }) {
+export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSaveAndBuild, saving, onDelete, deleteConfirm }) {
   const [openFam, setOpenFam] = useState(() => {
     const fam = SYSFAM.find(([, ids]) => ids.includes(draft.system))
     return fam ? fam[0] : null
@@ -229,6 +229,12 @@ export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSav
                 </button>
               ))}
             </div>
+            {programs.some((p) => p.id === draft.id) && (
+              <button className="btn ghost btn-small" type="button" onClick={onDelete} style={{ margin: '12px 0' }}>
+                Delete {programs.find((p) => p.id === draft.id).name}
+              </button>
+            )}
+            {deleteConfirm}
           </div>
         )}
       </section>

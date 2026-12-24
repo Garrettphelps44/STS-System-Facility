@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import * as api from './buildProgramApi'
-import { DEFAULT_CONSTRAINTS, mondayISO } from './constants'
+import * as trackerApi from '../tracker/trackerApi'
+import * as floorLogApi from '../floor-log/floorLogApi'
+import { DEFAULT_CONSTRAINTS, fmtISO, mondayISO } from './constants'
 import { ConstraintsPage } from './ConstraintsPage'
 import { ProgramOutputPage } from './ProgramOutputPage'
 
@@ -27,6 +29,9 @@ export function BuildProgramModule() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [draft, setDraft] = useState(() => freshDraft([]))
+  const [pendingDelete, setPendingDelete] = useState(null) // { id, name, athleteIds, nextName, error }
+  const [deleting, setDeleting] = useState(false)
+  const [notice, setNotice] = useState('')
 
   const refreshPrograms = useCallback(async () => {
     const list = await api.fetchPrograms(facilityId)
@@ -96,11 +101,75 @@ export function BuildProgramModule() {
     }
   }
 
+  // Deleting the open program: first work out who is on it (their own
+  // program, or the default = newest when they have none) to say so.
+  async function askDelete() {
+    const target = programs.find((p) => p.id === draft.id)
+    if (!target) return
+    setError('')
+    setNotice('')
+    try {
+      const roster = await trackerApi.fetchAthletes(facilityId)
+      const def = programs[0]?.id
+      const athleteIds = roster
+        .filter((a) => (a.program_id && programs.some((p) => p.id === a.program_id) ? a.program_id : def) === target.id)
+        .map((a) => a.id)
+      setPendingDelete({ id: target.id, name: target.name, athleteIds, nextName: programs.find((p) => p.id !== target.id)?.name || '' })
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function confirmDelete() {
+    const { id, name, athleteIds } = pendingDelete
+    setDeleting(true)
+    try {
+      await api.deleteProgram(id)
+    } catch (err) {
+      setPendingDelete((p) => ({ ...p, error: err.message }))
+      setDeleting(false)
+      return
+    }
+    setPendingDelete(null)
+    try {
+      const list = await refreshPrograms()
+      setDraft(freshDraft(list.map((p) => p.name)))
+      setPage('constraints')
+      setNotice(`Deleted ${name}.`)
+      window.scrollTo(0, 0)
+      // Floor Log days opened but not logged reload from the new program.
+      await floorLogApi.resetUnloggedSessions(athleteIds, fmtISO(new Date()))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   if (loading) return <p className="sub">Loading programs…</p>
+
+  const count = pendingDelete?.athleteIds.length || 0
+  // Only while the program it asks about is still the one on screen.
+  const deleteConfirm = pendingDelete && pendingDelete.id === draft.id && (
+    <div className="att-confirm" role="alertdialog" aria-label="Delete program">
+      <span>
+        Delete <b>{pendingDelete.name}</b>? Its calendar edits are removed
+        {count > 0 && pendingDelete.nextName && <> and {count} athlete{count !== 1 ? 's move' : ' moves'} to <b>{pendingDelete.nextName}</b></>}.
+        {!pendingDelete.nextName && ' It is your only program, so Floor Log will have none until you build another.'}
+        {' '}Logged workouts are kept. This can't be undone.
+      </span>
+      <span style={{ display: 'flex', gap: 8 }}>
+        <button className="btn ghost" type="button" disabled={deleting} onClick={() => setPendingDelete(null)}>Cancel</button>
+        <button className="btn primary" type="button" disabled={deleting} onClick={confirmDelete}>{deleting ? 'Deleting…' : 'Delete program'}</button>
+      </span>
+      {pendingDelete.error && <span className="error-text" role="alert">{pendingDelete.error}</span>}
+    </div>
+  )
 
   return (
     <div>
       {error && <p className="error-text" role="alert">{error}</p>}
+      {notice && <p className="att-notice" role="status">✓ {notice}</p>}
       {page === 'output' && (
         <button className="btn ghost" type="button" onClick={() => setPage('constraints')} style={{ marginBottom: 18 }}>
           Edit constraints
@@ -114,6 +183,8 @@ export function BuildProgramModule() {
           onLoadProgram={(id) => handleLoadProgram(id, 'constraints')}
           onSaveAndBuild={handleSaveAndBuild}
           saving={saving}
+          onDelete={askDelete}
+          deleteConfirm={deleteConfirm}
         />
       ) : (
         <ProgramOutputPage
@@ -123,6 +194,8 @@ export function BuildProgramModule() {
           programs={programs}
           onLoadProgram={(id) => handleLoadProgram(id, 'output')}
           onNewProgram={handleNewProgram}
+          onDelete={askDelete}
+          deleteConfirm={deleteConfirm}
           onSaveStartDate={async (startDate) => {
             patchDraft({ startDate })
             if (draft.id) {

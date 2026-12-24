@@ -45,6 +45,16 @@ export async function updateProgram(id, { name, system, constraints, startDate }
   return data
 }
 
+// The database cleans up after it: calendar edits go with the program
+// (cascade) and its athletes fall back to the default (0012 trigger).
+// Logged Floor Log sets don't point at programs, so they stay.
+export async function deleteProgram(id) {
+  // RLS refuses by deleting nothing, not by erroring — so ask for the row back.
+  const { data, error } = await supabase.from('programs').delete().eq('id', id).select('id')
+  if (error) throw error
+  if (!data.length) throw new Error('That program could not be deleted.')
+}
+
 // ---------- program edits (0015) — see engine/edits.js ----------
 
 const EDIT_COLS = 'id, facility_id, program_id, athlete_id, day_index, week_from, week_to, block_index, row_index, original_ex, exercise, vol, created_at'

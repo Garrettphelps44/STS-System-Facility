@@ -16,7 +16,7 @@ import { SessionModal } from './SessionModal'
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
-export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, onNewProgram, onSaveStartDate }) {
+export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, onNewProgram, onSaveStartDate, onDelete, deleteConfirm }) {
   const [methodOpen, setMethodOpen] = useState(false)
   const [openDateKey, setOpenDateKey] = useState(null)
 
@@ -214,7 +214,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
       </div>
 
       <div className="panel" style={{ display: 'flex', flexWrap: 'wrap', gap: 24 }}>
-        <label className="field" style={{ flex: 1, minWidth: 200, marginBottom: 0 }}>
+        <label className="field" style={{ flex: 1, minWidth: 'min(320px, 100%)', marginBottom: 0 }}>
           <span className="lab">Program</span>
           <div style={{ display: 'flex', gap: 8 }}>
             <select value={draft.id || ''} onChange={(e) => onLoadProgram(e.target.value)}>
@@ -225,9 +225,14 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
                 </option>
               ))}
             </select>
-            <button className="btn ghost" type="button" onClick={onNewProgram}>
+            <button className="btn ghost" type="button" onClick={onNewProgram} style={{ whiteSpace: 'nowrap' }}>
               ＋ New
             </button>
+            {draft.id && (
+              <button className="btn ghost" type="button" onClick={onDelete}>
+                Delete
+              </button>
+            )}
           </div>
         </label>
         <label className="field" style={{ marginBottom: 0 }}>
@@ -244,6 +249,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
           </label>
         )}
       </div>
+      {deleteConfirm}
       {editsError ? null : draft.id ? (
         <p className="sub pe-hint">
           {viewAthlete

@@ -104,7 +104,8 @@ export function FloorLogModule({ active = true }) {
   // hidden): pick up athletes, heights, programs and teams added or edited
   // meanwhile — without touching the floor, the selection or the open
   // session. The default program is left as it was, so an athlete on the
-  // default doesn't get switched to a just-built program mid-session.
+  // default doesn't get switched to a just-built program mid-session —
+  // unless it was deleted.
   const firstShow = useRef(true)
   useEffect(() => {
     if (!active) return
@@ -117,6 +118,7 @@ export function FloorLogModule({ active = true }) {
     ]).then(([progs, aths, tms]) => {
       if (!live) return
       setPrograms(progs)
+      setDefaultProgramId((id) => (progs.some((p) => p.id === id) ? id : progs[0]?.id || ''))
       setAthletes(aths)
       setTeams(tms)
     }).catch((err) => live && setGroupNotice(err.message))
