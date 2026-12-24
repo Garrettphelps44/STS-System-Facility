@@ -43,6 +43,16 @@ export async function addTeamMember(facilityId, teamId, athleteId) {
   if (error) throw error
 }
 
+export async function addTeamMembers(facilityId, teamId, athleteIds) {
+  const { error } = await supabase
+    .from('team_members')
+    .upsert(
+      athleteIds.map((athleteId) => ({ facility_id: facilityId, team_id: teamId, athlete_id: athleteId })),
+      { onConflict: 'team_id,athlete_id', ignoreDuplicates: true }
+    )
+  if (error) throw error
+}
+
 // Removes the grouping link only — the athlete and every attendance
 // record they have, including this team's, stay untouched.
 export async function removeTeamMember(teamId, athleteId) {

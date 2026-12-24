@@ -31,6 +31,17 @@ export async function addAthlete(facilityId, { name, sport, sex, gradYear, heigh
   return data
 }
 
+// Mass upload from the Roster: name (and one optional sport) for many at
+// once. A single insert, so it all goes in or none of it does.
+export async function addAthletes(facilityId, names, { sport } = {}) {
+  const { data, error } = await supabase
+    .from('athletes')
+    .insert(names.map((name) => ({ facility_id: facilityId, name: name.trim(), sport: sport?.trim() || null })))
+    .select('id')
+  if (error) throw error
+  return data
+}
+
 export async function updateAthlete(id, patch) {
   const { error } = await supabase.from('athletes').update(patch).eq('id', id)
   if (error) throw error

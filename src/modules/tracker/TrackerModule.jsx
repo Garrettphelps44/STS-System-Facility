@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import * as api from './trackerApi'
+import * as attendanceApi from '../attendance/attendanceApi'
 import { Roster } from './Roster'
 import { TestDatabase } from './TestDatabase'
 import { Leaderboards } from './Leaderboards'
@@ -26,6 +27,14 @@ export function TrackerModule() {
   const [filter, setFilter] = useState({ sport: '', sex: '' })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [teams, setTeams] = useState([]) // for the mass upload's optional Team
+
+  // Not part of the main load: the roster works without teams.
+  useEffect(() => {
+    let active = true
+    attendanceApi.fetchTeams(facilityId).then((t) => active && setTeams(t)).catch(() => {})
+    return () => { active = false }
+  }, [facilityId])
 
   const refreshAthletes = useCallback(async () => setAthletes(await api.fetchAthletes(facilityId)), [facilityId])
   const refreshMetrics = useCallback(async () => setMetrics(await api.fetchMetrics(facilityId)), [facilityId])
@@ -71,13 +80,36 @@ export function TrackerModule() {
     [athletes, filter]
   )
 
+  // Returns the message the Roster shows afterwards. Once the athletes are
+  // saved nothing here throws — a retry would add them twice.
+  async function handleUpload(names, { sport, teamId }) {
+    const added = await api.addAthletes(facilityId, names, { sport })
+    let message = `Added ${added.length} athlete${added.length !== 1 ? 's' : ''}.`
+    if (teamId) {
+      const team = teams.find((t) => t.id === teamId)?.name || 'the team'
+      try {
+        await attendanceApi.addTeamMembers(facilityId, teamId, added.map((a) => a.id))
+        message = `Added ${added.length} athlete${added.length !== 1 ? 's' : ''} to the roster and ${team}.`
+      } catch (err) {
+        message += ` They could not be put on ${team} (${err.message}) — add them from Attendance.`
+      }
+    }
+    setFilter({ sport: '', sex: '' }) // so the new names aren't filtered out of view
+    try {
+      await refreshAthletes()
+    } catch {
+      message += ' Reload the page to see them.'
+    }
+    return message
+  }
+
   if (loading) return <p className="sub">Loading roster…</p>
   if (error) return <p className="error-text" role="alert">{error}</p>
 
   return (
     <div>
       <p className="eyebrow">Tracker</p>
-      <div role="tablist" style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+      <div role="tablist" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
         {SUBTABS.map((t) => (
           <button className="btn" key={t.key} type="button" aria-current={t.key === subtab} onClick={() => setSubtab(t.key)}>
             {t.label}
@@ -135,6 +167,10 @@ export function TrackerModule() {
             athletes={filteredAthletes}
             totalCount={athletes.length}
             filterFields={filterFields()}
+            existingNames={athletes.map((a) => a.name)}
+            sports={sports}
+            teams={teams}
+            onUpload={handleUpload}
             onAdd={async (input) => {
               await api.addAthlete(facilityId, input)
               await refreshAthletes()

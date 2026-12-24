@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { UploadNamesModal } from './UploadNamesModal'
 
 const blankForm = { name: '', sport: '', sex: '', feet: '', inches: '' }
 
@@ -12,7 +13,7 @@ function heightLabel(a) {
     : '—'
 }
 
-export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, onDelete }) {
+export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, onDelete, existingNames, sports, teams, onUpload }) {
   // Type part of a name and only matching athletes show (on top of the
   // View/Sex filters). Case-insensitive, anywhere in the name.
   const [search, setSearch] = useState('')
@@ -26,6 +27,15 @@ export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, on
   const [showAdd, setShowAdd] = useState(false) // the Add athlete pop-up
   const [editingId, setEditingId] = useState(null)
   const [editForm, setEditForm] = useState(null)
+  const [showUpload, setShowUpload] = useState(false) // the mass-upload pop-up
+  const [notice, setNotice] = useState('')
+
+  async function handleUpload(names, options) {
+    const message = await onUpload(names, options)
+    setShowUpload(false)
+    setSearch('')
+    setNotice(message)
+  }
 
   async function handleAdd(e) {
     e.preventDefault()
@@ -102,11 +112,29 @@ export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, on
         </label>
         {filterFields}
         <button className="btn primary rb-add" type="button" onClick={() => setShowAdd(true)}>+ Add</button>
+        <button className="btn ghost rb-add" type="button" onClick={() => { setNotice(''); setShowUpload(true) }}>Upload list</button>
         <span className="sub rb-count" role="status">
           {filtered ? `Showing ${shown.length} of ${totalCount}` : `${totalCount} athlete${totalCount !== 1 ? 's' : ''}`}
         </span>
       </div>
 
+
+      {notice && (
+        <p className="att-notice" role="status">
+          ✓ {notice}
+          <button className="tdb-collapse" type="button" onClick={() => setNotice('')} aria-label="Dismiss">✕</button>
+        </p>
+      )}
+
+      {showUpload && (
+        <UploadNamesModal
+          existingNames={existingNames}
+          sports={sports}
+          teams={teams}
+          onUpload={handleUpload}
+          onClose={() => setShowUpload(false)}
+        />
+      )}
 
       {/* Add athlete pop-up — the same fields the old Add row had. */}
       {showAdd && (
