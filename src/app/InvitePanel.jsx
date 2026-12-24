@@ -6,8 +6,9 @@ import * as trackerApi from '../modules/tracker/trackerApi'
 // An athlete invite pins the login to one athletes row: pick them from the
 // roster (so the login opens their existing Floor Log history), or create
 // a new athlete if they aren't on it yet. That login then sees only their
-// own Floor Log and Report. Height (ft/in) is required here: Floor Log's
-// workload (ASC) math needs it, and an athlete can't set it themselves.
+// own Floor Log and Report. Height (ft/in) is optional here; Floor Log's
+// workload (ASC) math needs it and an athlete can't set it themselves, so
+// it can be added now or later on the Roster.
 //
 // Rendered as a modal (same .modal-overlay/.modal-panel pattern as
 // SessionModal etc.), triggered from a compact button in the brandbar
@@ -52,10 +53,13 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
       setError(athletePick === 'new' ? "Enter the new athlete's name." : 'Pick the athlete from the roster (or add a new one).')
       return
     }
-    const ft = feet === '' ? null : Number(feet)
-    const inch = inches === '' ? 0 : Number(inches)
-    if (role === 'athlete' && (ft == null || !Number.isInteger(ft) || ft < 3 || ft > 8 || !Number.isInteger(inch) || inch < 0 || inch > 11)) {
-      setError('Enter their height — feet (3–8) and inches (0–11). Floor Log needs it to calculate workload.')
+    // Blank = no height given (an existing one is left alone). Anything
+    // typed has to be a real height.
+    const hasHeight = feet !== '' || inches !== ''
+    const ft = hasHeight ? Number(feet) : null
+    const inch = hasHeight ? Number(inches) : null // '' -> 0 inches
+    if (role === 'athlete' && hasHeight && (feet === '' || !Number.isInteger(ft) || ft < 3 || ft > 8 || !Number.isInteger(inch) || inch < 0 || inch > 11)) {
+      setError('Check the height — feet 3–8 and inches 0–11, or leave both blank.')
       return
     }
 
@@ -64,7 +68,7 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
       let athleteId = null
       if (role === 'athlete' && picked) {
         athleteId = picked.id
-        if (picked.height_feet !== ft || (picked.height_inches ?? 0) !== inch) {
+        if (hasHeight && (picked.height_feet !== ft || (picked.height_inches ?? 0) !== inch)) {
           await trackerApi.updateAthlete(picked.id, { height_feet: ft, height_inches: inch })
         }
       } else if (role === 'athlete') {
@@ -145,16 +149,16 @@ export function InvitePanel({ facilityId, onClose, onCreated }) {
             {(picked || athletePick === 'new') && (
               <div className="invite-height">
                 <label className="field">
-                  <span className="lab">Height ft</span>
+                  <span className="lab">Height ft (optional)</span>
                   <input type="number" inputMode="numeric" min={3} max={8} step={1} placeholder="6" value={feet} onChange={(e) => setFeet(e.target.value)} />
                 </label>
                 <label className="field">
-                  <span className="lab">In</span>
+                  <span className="lab">In (optional)</span>
                   <input type="number" inputMode="numeric" min={0} max={11} step={1} placeholder="0" value={inches} onChange={(e) => setInches(e.target.value)} />
                 </label>
                 <p className="sub invite-height-note">
-                  {picked && picked.height_feet == null ? 'Not on their roster record yet — needed for ' : 'Needed for '}
-                  their workload (ASC) in Floor Log.
+                  {picked && picked.height_feet == null ? 'Not on their roster record yet. ' : ''}
+                  Floor Log needs it to calculate workload (ASC) — you can add it later on the Roster.
                 </p>
               </div>
             )}
