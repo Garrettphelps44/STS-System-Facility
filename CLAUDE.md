@@ -69,6 +69,8 @@ Brand tokens and shared components (`.panel`, `.btn`, `.eyebrow`, `.brandbar`, f
 
 **Per-facility override (Phase 5.5):** `src/theme/applyBranding.js` is the only place `--green`/`--green-dim` get overwritten at runtime, via `document.documentElement.style.setProperty`. `AuthContext` calls it whenever the active facility changes (login, facility switch, or sign-out back to STS default); `SharedReportPage` calls it separately since anonymous share links have no `AuthContext` at all. Everything else in the app that needs to track a facility's color — `--input-border`/`--input-border-hover`, Build Program's "done" step fill — is a **CSS-native reference to `--green`** (`var()`/`color-mix()`), not a second JS-computed value, so new accent-dependent styles should follow that pattern rather than expanding `applyBranding.js`.
 
+**Home-screen icon:** one for every facility — the green S, named "STS" (`public/apple-touch-icon.png`, `icon-*.png`, `manifest.webmanifest`; linked in `index.html`). Made from `logo-s.png` on its own near-black. `display` stays `browser`, so a saved icon opens in the browser as before.
+
 **Print/PDF:** `.no-print` / `.print-only` classes (inside `@media print` in `tokens.css`) control what appears when printing or saving a report as PDF — screen appearance is untouched outside of an actual print action. Verify changes here by temporarily injecting the `@media print` rules unconditionally via a `<style>` tag and screenshotting (a real print dialog can't be screenshotted), then removing it and confirming the screen view is unaffected.
 
 ## Deploy notes
