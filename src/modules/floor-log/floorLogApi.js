@@ -1,4 +1,5 @@
 import { supabase } from '../../lib/supabase'
+import { isChangedRow } from './floorEngine'
 
 // Race-safe get-or-create for one athlete+date session, same pattern as
 // trackerApi's ensureDefaultMetrics: upsert+ignoreDuplicates instead of
@@ -36,6 +37,7 @@ export async function fetchAthleteHistory(facilityId, athleteId) {
     .from('floor_logs')
     .select('session_id, value')
     .in('session_id', ids)
+    .not('value', 'is', null)
   if (logErr) throw logErr
   const sums = {}
   logs.forEach((l) => { if (l.value != null) sums[l.session_id] = (sums[l.session_id] || 0) + Number(l.value) })
@@ -87,7 +89,7 @@ export async function seedExercises(facilityId, sessionId, athleteId, prescribed
     facility_id: facilityId,
     session_id: sessionId,
     athlete_id: athleteId,
-    exercise_index: i,
+    exercise_index: p.index ?? i,
     exercise: p.exercise || '',
     target: p.target ?? null,
     prescribed: p.prescribed ?? null,
@@ -103,6 +105,30 @@ export async function seedExercises(facilityId, sessionId, athleteId, prescribed
     .upsert(rows, { onConflict: 'session_id,exercise_index,set_index', ignoreDuplicates: true })
   if (error) throw error
   return fetchLogs(sessionId)
+}
+
+// A day opened before warm-up and speed rows were on Floor Log: add them.
+// Warm-up/conditioning exercises the coach had added used to sit among the
+// lift boxes — an unlogged one moves into its section; one with sets logged
+// (or no longer on the calendar) stays where it is, and isn't listed twice.
+export async function addSectionRows(facilityId, sessionId, athleteId, sections, rows) {
+  const old = rows.filter((r) => r.purpose === 'Warm-Up' || r.purpose === 'Conditioning')
+  const logged = new Set(old.filter((r) => r.set_index > 0 || r.weight != null).map((r) => r.exercise_index))
+  const added = new Set(sections.filter((s) => s.purpose === 'Added').map((s) => s.prescribed))
+  const moves = (r) => !logged.has(r.exercise_index) && added.has(r.prescribed)
+  const movedIdx = [...new Set(old.filter(moves).map((r) => r.exercise_index))]
+  if (movedIdx.length) {
+    const { error } = await supabase.from('floor_logs').delete().eq('session_id', sessionId).in('exercise_index', movedIdx)
+    if (error) throw error
+  }
+  const stayed = new Set(old.filter((r) => !moves(r)).map((r) => r.prescribed))
+  return seedExercises(facilityId, sessionId, athleteId, sections.filter((s) => !(s.purpose === 'Added' && stayed.has(s.prescribed))))
+}
+
+// A warm-up / speed exercise changed on Floor Log (one row, no sets).
+export async function updateSectionRow(id, { exercise, target, purpose }) {
+  const { error } = await supabase.from('floor_logs').update({ exercise, target, purpose }).eq('id', id)
+  if (error) throw error
 }
 
 // The athlete's own session: blank exercise boxes the coach fills in (no
@@ -219,8 +245,9 @@ export async function switchSessionDay(sessionId, dayIndex) {
 // After a program change made outside Floor Log (Attendance, or an edit
 // on the program calendar): sessions from `fromDate` (to `toDate`) on that were opened but not logged yet are reset so they
 // re-seed from the new program the next time they're opened. Sessions with
-// real sets logged are left exactly as they are — nothing logged is ever
-// cleared from here. Returns the athlete ids whose logged session was kept.
+// real sets logged, or a warm-up/speed exercise changed by hand, are left
+// exactly as they are — nothing entered is ever cleared from here. Returns
+// the athlete ids whose session was kept.
 export async function resetUnloggedSessions(athleteIds, fromDate, toDate = null) {
   if (!athleteIds.length) return { kept: [] }
   let q = supabase
@@ -232,15 +259,16 @@ export async function resetUnloggedSessions(athleteIds, fromDate, toDate = null)
   const { data: sessions, error } = await q
   if (error) throw error
   if (!sessions.length) return { kept: [] }
-  const { data: logged, error: logErr } = await supabase
-    .from('floor_logs')
-    .select('session_id')
-    .in('session_id', sessions.map((s) => s.id))
-    .gt('set_index', 0)
-  if (logErr) throw logErr
-  const loggedIds = new Set(logged.map((r) => r.session_id))
-  await Promise.all(sessions.filter((s) => !loggedIds.has(s.id)).map((s) => switchSessionDay(s.id, null)))
-  return { kept: [...new Set(sessions.filter((s) => loggedIds.has(s.id)).map((s) => s.athlete_id))] }
+  const ids = sessions.map((s) => s.id)
+  const [logged, changed] = await Promise.all([
+    supabase.from('floor_logs').select('session_id').in('session_id', ids).gt('set_index', 0),
+    supabase.from('floor_logs').select('session_id, purpose').in('session_id', ids).gte('exercise_index', 100).like('purpose', '%changed'),
+  ])
+  if (logged.error) throw logged.error
+  if (changed.error) throw changed.error
+  const keptIds = new Set([...logged.data, ...changed.data.filter(isChangedRow)].map((r) => r.session_id))
+  await Promise.all(sessions.filter((s) => !keptIds.has(s.id)).map((s) => switchSessionDay(s.id, null)))
+  return { kept: [...new Set(sessions.filter((s) => keptIds.has(s.id)).map((s) => s.athlete_id))] }
 }
 
 export async function updateSession(sessionId, patch) {

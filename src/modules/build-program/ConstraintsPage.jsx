@@ -173,7 +173,7 @@ export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSav
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {DAYS.map((day) => {
             const st = draft.days[day]
-            const ml = { lifting: 'Lift', both: 'Both', conditioning: 'Cond' }[st] || 'Off'
+            const ml = { lifting: 'Lift', both: 'Both', conditioning: 'Speed' }[st] || 'Off'
             return (
               <button className="btn" key={day} type="button" aria-pressed={!!st} data-on={st ? 1 : 0} onClick={() => cycleDay(day)}>
                 {day}

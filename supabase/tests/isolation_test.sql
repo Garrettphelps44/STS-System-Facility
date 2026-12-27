@@ -917,6 +917,86 @@ begin;
   from public.custom_exercises where facility_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 commit;
 
+-- 3at. Added with 0017: positive — athlete A can record their own data
+--      (Floor Log's Record data button).
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.test_entries (facility_id, athlete_id, date, metric_key, value)
+      values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1111111-0000-0000-0000-000000000001', current_date + 5, 'vert', 30);
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A can record own test entry', true, 'write succeeded');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A can record own test entry', false, 'write was rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3au. Added with 0017: positive — athlete A can change their own entry.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.test_entries set value = 31 where athlete_id = 'a1111111-0000-0000-0000-000000000001' and date = current_date + 5 and metric_key = 'vert';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A can update own test entry', n = 1, n || ' row(s) updated');
+  end $$;
+commit;
+
+-- 3av. Added with 0017: negative — athlete A cannot record data for teammate A2.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.test_entries (facility_id, athlete_id, date, metric_key, value)
+      values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a2222222-0000-0000-0000-000000000002', current_date + 5, 'vert', 30);
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot record a teammate''s test entry', false, 'write succeeded — RLS did not block it');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot record a teammate''s test entry', true, 'write correctly rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3aw. Added with 0017: athlete A's UPDATE of teammate A2's entry changes
+--      nothing (RLS hides the row, so 0 rows are touched).
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.test_entries set value = 99 where athlete_id = 'a2222222-0000-0000-0000-000000000002';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot edit a teammate''s test entry', n = 0, n || ' row(s) updated');
+  end $$;
+commit;
+
+-- 3ax. Added with 0017: athlete A cannot delete an entry, even their own.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    delete from public.test_entries where athlete_id = 'a1111111-0000-0000-0000-000000000001';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot delete a test entry', n = 0, n || ' row(s) deleted');
+  end $$;
+commit;
+
 -- ---------------------------------------------------------------------
 -- 4. Report — back on the elevated connection role.
 -- ---------------------------------------------------------------------

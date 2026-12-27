@@ -1,37 +1,21 @@
 import { useState } from 'react'
 import { typeLabel } from './engine/session'
 import { EDITABLE_KINDS, normalizeVol } from './engine/edits'
-import { CONDITIONING, CORE4 } from './engine/pool'
-import { EXNAMES } from './engine/workload'
+import { PICKER_NAMES } from './engine/pickerNames'
 import { ExercisePicker } from './ExercisePicker'
 
-// The block's own movements first, then the exercise database
-// (case-insensitive de-dupe).
-function leadWith(first) {
-  const seen = new Set()
-  return [...first, ...EXNAMES].filter((n) => {
-    const k = n.toLowerCase()
-    if (seen.has(k)) return false
-    seen.add(k)
-    return true
-  })
-}
-const PICKER_NAMES = {
-  warmup: leadWith(CORE4.flatMap((c) => [c.anchor, ...c.sub])),
-  cond: leadWith(CONDITIONING.map((c) => c.n)),
-}
-// Warm-up and conditioning doses are free text ("1–2 rounds", "6 x 20 yd");
+// Warm-up and speed/agility doses are free text ("1–2 rounds", "6 x 20 yd");
 // lift rows must be sets x reps.
 const AMOUNT = {
-  warmup: { start: '1–2 rounds', placeholder: '1–2 rounds', floor: ' (as a warm-up exercise)' },
-  cond: { start: '', placeholder: 'e.g. 6 x 20 yd, 8 min', floor: ' (as a conditioning exercise)' },
+  warmup: { start: '1–2 rounds', placeholder: '1–2 rounds', floor: ' (under Warm-Up)' },
+  cond: { start: '', placeholder: 'e.g. 6 x 20 yd, 8 min', floor: ' (under Speed/Agility)' },
 }
 
 // Ported from reference/52weekprogram.html (modalHTML/sessionHTML,
 // lines 944-1024) — renders one resolved day's full session. Lift,
-// warm-up and conditioning rows can be edited (✎) when the program is saved: swap the
+// warm-up and speed/agility rows can be edited (✎) when the program is saved: swap the
 // exercise (same picker as Floor Log) and/or change sets x reps (a warm-up or
-// conditioning dose is free text, e.g. "1–2 rounds"), for this day only or this day and
+// speed dose is free text, e.g. "1–2 rounds"), for this day only or this day and
 // every week after. `level` is who the edit is for: null = whole
 // program, else an athlete (viewingName).
 //

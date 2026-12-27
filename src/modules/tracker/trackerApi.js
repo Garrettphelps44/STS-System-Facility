@@ -145,6 +145,17 @@ export async function fetchEntries(facilityId) {
   return data
 }
 
+// One athlete's recorded numbers for one date (Floor Log's Data section).
+export async function fetchDayEntries(athleteId, date) {
+  const { data, error } = await supabase
+    .from('test_entries')
+    .select('metric_key, value')
+    .eq('athlete_id', athleteId)
+    .eq('date', date)
+  if (error) throw error
+  return data
+}
+
 export async function upsertEntry(facilityId, { athleteId, metricKey, date, value }) {
   if (value == null) {
     const { error } = await supabase

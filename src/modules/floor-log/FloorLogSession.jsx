@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './floorLogApi'
 import * as assessmentApi from '../assessment/assessmentApi'
-import { programDays, resolveDaySession } from './floorEngine'
+import { programDays, resolveDaySession, isSectionIndex, isChangedRow, markChanged, SECTION_BASE } from './floorEngine'
+import { Section, SectionRows } from './SectionList'
+import { DataSection } from './DataSection'
 import { planAutoFill, priorWeekWeights } from './progression'
 import { computeDayPSC } from './dayPsc'
 import { EXDB, EXNAMES, wkValue } from '../build-program/engine/workload'
@@ -25,6 +27,10 @@ function groupLogs(rows) {
   return [...map.values()].sort((a, b) => a.exercise_index - b.exercise_index)
 }
 
+// Which sections are open, per athlete and date — so a coach flipping
+// between athletes finds each one as they left it. All start closed.
+const openMemory = new Map()
+
 // coach=false: an athlete logging themselves — they fill in sets, pick the
 // training day and exercises, but the PSC/ASC targets are the coach's
 // (read-only here) and cancelling the whole session stays coach-only.
@@ -40,6 +46,16 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   const [slots, setSlots] = useState([])
   const [search, setSearch] = useState(null) // { exerciseIndex, query } — one open dropdown at a time
   const [finishing, setFinishing] = useState(false)
+  const openKey = athlete.id + '|' + date
+  const [open, setOpen] = useState(() => openMemory.get(openKey) || {})
+
+  function setSection(name, value) {
+    setOpen((cur) => {
+      const next = { ...cur, [name]: value ?? !cur[name] }
+      openMemory.set(openKey, next)
+      return next
+    })
+  }
 
   const loadSession = useCallback(async () => {
     setLoading(true)
@@ -53,12 +69,20 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
 
       // First open: a program day gets its program exercises; a day with
       // no programmed session gets 5 blank boxes to build the athlete's own.
+      // A program day opened before warm-up and speed rows existed gets them.
+      const programRows = [...scheduled.prescribed, ...scheduled.sections]
       if (!rows.length) {
-        if (!scheduled.offday && scheduled.prescribed.length) {
-          rows = await api.seedExercises(facilityId, sess.id, athlete.id, scheduled.prescribed)
+        if (!scheduled.offday && programRows.length) {
+          rows = await api.seedExercises(facilityId, sess.id, athlete.id, programRows)
         } else if (scheduled.offday) {
           rows = await api.seedBlankExercises(facilityId, sess.id, athlete.id)
         }
+      } else if (
+        !scheduled.offday && scheduled.sections.length
+        && !rows.some((r) => isSectionIndex(r.exercise_index))
+        && !rows.every((r) => r.prescribed == null)
+      ) {
+        rows = await api.addSectionRows(facilityId, sess.id, athlete.id, scheduled.sections, rows)
       }
 
       // An "own session" is one where every exercise was added by hand —
@@ -107,7 +131,8 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
                 ? priorWeekWeights(await api.fetchAthleteExerciseHistory(facilityId, athlete.id), program, week)
                 : {}
 
-              const updates = planAutoFill({ rows, assessedWeights: assessment.weights, priorWeights, ft, inch })
+              const liftRows = rows.filter((r) => !isSectionIndex(r.exercise_index))
+              const updates = planAutoFill({ rows: liftRows, assessedWeights: assessment.weights, priorWeights, ft, inch })
 
               if (updates.length) {
                 await Promise.all(updates.map((u) => api.updateSet(u.id, { weight: u.weight, value: u.value })))
@@ -162,6 +187,26 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   const ascDisp = ascOverride != null ? Number(ascOverride) : total
   const projectedNum = projected === '' || projected == null ? null : Number(projected)
   const over = projectedNum != null && !isNaN(projectedNum) && ascDisp > projectedNum
+
+  // Lift exercises get set boxes; warm-up and speed rows are one line each.
+  const liftSlots = slots.filter((s) => !isSectionIndex(s.exercise_index))
+  const sectionRows = slots
+    .filter((s) => isSectionIndex(s.exercise_index))
+    .map((s) => ({ ...s, id: s.sets[0].id }))
+  const warmupRows = sectionRows.filter((r) => r.exercise_index < SECTION_BASE.cond)
+  const speedRows = sectionRows.filter((r) => r.exercise_index >= SECTION_BASE.cond)
+  const finisher = ctx && !ctx.custom && !ctx.offday ? ctx.finisher || [] : []
+  // Numbered in order, skipping any the day doesn't have. Data is always 1.
+  const order = [warmupRows.length && 'warmup', liftSlots.length && 'lift', speedRows.length && 'speed', finisher.length && 'finisher'].filter(Boolean)
+  const numberOf = (name) => order.indexOf(name) + 2
+  const countOf = (n) => `${n} exercise${n === 1 ? '' : 's'}`
+  // Anything entered that replacing this session's exercises would clear.
+  const hasEntries = slots.some((s) => s.sets.length > 1) || sectionRows.some(isChangedRow)
+
+  async function handleChangeRow(row, next) {
+    await api.updateSectionRow(row.id, { ...next, purpose: markChanged(row.purpose) })
+    await refresh()
+  }
 
   async function refresh() {
     const rows = await api.fetchLogs(sessionId)
@@ -228,10 +273,11 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   }
 
   async function handleAddExercise() {
-    const nextIndex = slots.length ? Math.max(...slots.map((s) => s.exercise_index)) + 1 : 0
+    const nextIndex = liftSlots.length ? Math.max(...liftSlots.map((s) => s.exercise_index)) + 1 : 0
     try {
       await api.addExerciseSlot(facilityId, sessionId, athlete.id, nextIndex)
       await refresh()
+      setSection('lift', true)
     } catch (err) {
       setError(err.message)
     }
@@ -285,7 +331,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
     setFinishing(true)
     setError('')
     try {
-      const sets = slots.flatMap((s) => s.sets)
+      const sets = liftSlots.flatMap((s) => s.sets)
       await Promise.all([
         ...sets.map((set) => api.updateSet(set.id, { weight: set.weight ?? null, reps: set.reps ?? null, tempo: set.tempo ?? null })),
         api.updateSession(sessionId, { projected: projected === '' || projected == null ? null : +projected }),
@@ -311,8 +357,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   // are cleared along with the old day's exercises.
   async function handleChooseDay(index) {
     if (!ctx.custom && index === ctx.dayIndex) return
-    const logged = slots.some((s) => s.sets.length > 1)
-    if (logged && !window.confirm(`Switch ${athlete.name} to Day ${index + 1}? This replaces this session's exercises and clears what's been logged in it.`)) return
+    if (hasEntries && !window.confirm(`Switch ${athlete.name} to Day ${index + 1}? This replaces this session's exercises and clears what's been logged or changed in it.`)) return
     try {
       await api.switchSessionDay(sessionId, index)
       await loadSession()
@@ -325,11 +370,11 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   // blank boxes the coach fills in. Asks first if sets were already logged.
   async function handleOwnSession() {
     if (ctx.custom) return
-    const logged = slots.some((s) => s.sets.length > 1)
-    if (logged && !window.confirm(`Start ${athlete.name}'s own session? This replaces this session's exercises with ${api.BLANK_EXERCISE_COUNT} blank ones and clears what's been logged in it.`)) return
+    if (hasEntries && !window.confirm(`Start ${athlete.name}'s own session? This replaces this session's exercises with ${api.BLANK_EXERCISE_COUNT} blank ones and clears what's been logged or changed in it.`)) return
     try {
       await api.startOwnSession(facilityId, sessionId, athlete.id)
       await loadSession()
+      setSection('lift', true)
     } catch (err) {
       setError(err.message)
     }
@@ -442,7 +487,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
         )}
       </div>
 
-      {ctx.custom && <p className="sub">Own session — search a movement in each box below (add more with <b>+ Next Exercise</b>). Pick a training day above to load the program instead.</p>}
+      {ctx.custom && <p className="sub">Own session — open <b>Lift</b> and search a movement in each box (add more with <b>+ Next Exercise</b>). Pick a training day above to load the program instead.</p>}
       {ctx.offday && !ctx.custom && <p className="sub">Not a program training day — pick a training day above to load its exercises, or add movements with <b>+ Next Exercise</b>.</p>}
       {athlete.height_feet == null && (
         <p className="sub">
@@ -452,80 +497,108 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
         </p>
       )}
 
-      {slots.map((slot) => {
-        const hasCoeff = slot.exercise && EXDB[slot.exercise] != null
-        const isCustom = slot.exercise && !hasCoeff && customExercises.some((n) => n.toLowerCase() === slot.exercise.toLowerCase())
-        const disp = slot.exercise ? slot.exercise.charAt(0).toUpperCase() + slot.exercise.slice(1) : ''
-        const searching = search && search.exerciseIndex === slot.exercise_index
-        const q = searching ? search.query.trim() : ''
-        const allNames = customExercises.length ? mergeExerciseNames(EXNAMES, customExercises) : EXNAMES
-        const options = searching ? allNames.filter((n) => n.toLowerCase().includes(q.toLowerCase())).slice(0, 250) : []
-        const canAddNew = searching && onAddNewExercise && q && !allNames.some((n) => n.toLowerCase() === q.toLowerCase())
-        let sub = 0
-        slot.sets.forEach((s) => { if (s.value != null) sub += Number(s.value) })
+      <DataSection number={1} facilityId={facilityId} athlete={athlete} date={date} coach={coach} active={active} />
 
-        return (
-          <div key={slot.exercise_index} className="panel">
-            <div style={{ position: 'relative', display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input
-                style={{ flex: 1 }}
-                placeholder="Search exercise..."
-                autoComplete="off"
-                value={searching ? search.query : disp}
-                onFocus={() => setSearch({ exerciseIndex: slot.exercise_index, query: '' })}
-                onChange={(e) => setSearch({ exerciseIndex: slot.exercise_index, query: e.target.value })}
-                onBlur={() => setTimeout(() => setSearch((s) => (s && s.exerciseIndex === slot.exercise_index ? null : s)), 200)}
-              />
-              {searching && (
-                <div className="panel" style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 10, padding: 8, maxHeight: 220, overflowY: 'auto' }}>
-                  {options.map((n) => (
-                    <div key={n} onMouseDown={(e) => { e.preventDefault(); handlePickExercise(slot, n) }} style={{ padding: '8px 6px', cursor: 'pointer' }}>
-                      {n.charAt(0).toUpperCase() + n.slice(1)}
-                    </div>
-                  ))}
-                  {canAddNew && (
-                    <div className="pe-option pe-add-new" onMouseDown={(e) => { e.preventDefault(); handleAddNew(slot, q) }}>
-                      + Add “{q}” as a new exercise
-                    </div>
-                  )}
-                </div>
-              )}
-              <button className="btn ghost" type="button" onClick={() => handleRemoveExercise(slot)} title="Remove exercise" aria-label="Remove exercise">✕</button>
+      {warmupRows.length > 0 && (
+        <Section number={numberOf('warmup')} title="Warm-Up" note={countOf(warmupRows.length)} open={!!open.warmup} onToggle={() => setSection('warmup')}>
+          <SectionRows rows={warmupRows} custom={customExercises} onAddNew={onAddNewExercise} onSave={handleChangeRow} />
+        </Section>
+      )}
+
+      {liftSlots.length > 0 && (
+        <Section number={numberOf('lift')} title="Lift" note={countOf(liftSlots.length)} open={!!open.lift} onToggle={() => setSection('lift')} bare>
+        {liftSlots.map((slot) => {
+          const hasCoeff = slot.exercise && EXDB[slot.exercise] != null
+          const isCustom = slot.exercise && !hasCoeff && customExercises.some((n) => n.toLowerCase() === slot.exercise.toLowerCase())
+          const disp = slot.exercise ? slot.exercise.charAt(0).toUpperCase() + slot.exercise.slice(1) : ''
+          const searching = search && search.exerciseIndex === slot.exercise_index
+          const q = searching ? search.query.trim() : ''
+          const allNames = customExercises.length ? mergeExerciseNames(EXNAMES, customExercises) : EXNAMES
+          const options = searching ? allNames.filter((n) => n.toLowerCase().includes(q.toLowerCase())).slice(0, 250) : []
+          const canAddNew = searching && onAddNewExercise && q && !allNames.some((n) => n.toLowerCase() === q.toLowerCase())
+          let sub = 0
+          slot.sets.forEach((s) => { if (s.value != null) sub += Number(s.value) })
+
+          return (
+            <div key={slot.exercise_index} className="panel">
+              <div style={{ position: 'relative', display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  style={{ flex: 1 }}
+                  placeholder="Search exercise..."
+                  autoComplete="off"
+                  value={searching ? search.query : disp}
+                  onFocus={() => setSearch({ exerciseIndex: slot.exercise_index, query: '' })}
+                  onChange={(e) => setSearch({ exerciseIndex: slot.exercise_index, query: e.target.value })}
+                  onBlur={() => setTimeout(() => setSearch((s) => (s && s.exerciseIndex === slot.exercise_index ? null : s)), 200)}
+                />
+                {searching && (
+                  <div className="panel" style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 10, padding: 8, maxHeight: 220, overflowY: 'auto' }}>
+                    {options.map((n) => (
+                      <div key={n} onMouseDown={(e) => { e.preventDefault(); handlePickExercise(slot, n) }} style={{ padding: '8px 6px', cursor: 'pointer' }}>
+                        {n.charAt(0).toUpperCase() + n.slice(1)}
+                      </div>
+                    ))}
+                    {canAddNew && (
+                      <div className="pe-option pe-add-new" onMouseDown={(e) => { e.preventDefault(); handleAddNew(slot, q) }}>
+                        + Add “{q}” as a new exercise
+                      </div>
+                    )}
+                  </div>
+                )}
+                <button className="btn ghost" type="button" onClick={() => handleRemoveExercise(slot)} title="Remove exercise" aria-label="Remove exercise">✕</button>
+              </div>
+              <p className="sub" style={{ margin: '4px 0' }}>
+                {slot.prescribed ? <>target: <b style={{ color: 'var(--white)' }}>{slot.target || ''}</b> · {slot.prescribed}</> : 'added exercise'}
+                {isCustom && <span className="sub"> · your exercise — no workload value yet</span>}
+                {slot.exercise && !hasCoeff && !isCustom && <span style={{ color: 'var(--gold)' }}> ⚠ pick a listed movement for a coefficient</span>}
+              </p>
+
+              <div style={{ overflowX: 'auto' }}>
+                <table className="set-table">
+                  <colgroup>
+                    <col className="c-set" /><col /><col /><col /><col className="c-val" /><col className="c-next" />
+                  </colgroup>
+                  <thead>
+                    <tr><th>#</th><th>Weight</th><th>Reps</th><th>Tempo</th><th>Value</th><th></th></tr>
+                  </thead>
+                  <tbody>
+                    {slot.sets.map((s) => (
+                      <tr key={s.id}>
+                        <td>{s.set_index + 1}</td>
+                        <td><input type="number" step="any" inputMode="decimal" placeholder="lbs" value={s.weight ?? ''} onChange={(e) => handleFieldEdit(s, 'weight', e.target.value)} /></td>
+                        <td><input type="number" step="any" inputMode="numeric" placeholder="reps" value={s.reps ?? ''} onChange={(e) => handleFieldEdit(s, 'reps', e.target.value)} /></td>
+                        <td><input type="text" inputMode="numeric" placeholder="tempo" value={s.tempo ?? ''} onChange={(e) => handleFieldEdit(s, 'tempo', e.target.value)} /></td>
+                        <td>{s.value != null ? Number(s.value).toFixed(2) : '—'}</td>
+                        <td><button className="btn" type="button" onClick={() => handleNextSet(slot, s)} aria-label="Next set">Next<span className="next-word"> Set</span></button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="sub" style={{ margin: '4px 0 0' }}>exercise workload: <b style={{ color: 'var(--white)' }}>{(Math.round(sub * 100) / 100).toFixed(2)}</b></p>
             </div>
-            <p className="sub" style={{ margin: '4px 0' }}>
-              {slot.prescribed ? <>target: <b style={{ color: 'var(--white)' }}>{slot.target || ''}</b> · {slot.prescribed}</> : 'added exercise'}
-              {isCustom && <span className="sub"> · your exercise — no workload value yet</span>}
-              {slot.exercise && !hasCoeff && !isCustom && <span style={{ color: 'var(--gold)' }}> ⚠ pick a listed movement for a coefficient</span>}
-            </p>
+          )
+        })}
 
-            <div style={{ overflowX: 'auto' }}>
-              <table className="set-table">
-                <colgroup>
-                  <col className="c-set" /><col /><col /><col /><col className="c-val" /><col className="c-next" />
-                </colgroup>
-                <thead>
-                  <tr><th>#</th><th>Weight</th><th>Reps</th><th>Tempo</th><th>Value</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {slot.sets.map((s) => (
-                    <tr key={s.id}>
-                      <td>{s.set_index + 1}</td>
-                      <td><input type="number" step="any" inputMode="decimal" placeholder="lbs" value={s.weight ?? ''} onChange={(e) => handleFieldEdit(s, 'weight', e.target.value)} /></td>
-                      <td><input type="number" step="any" inputMode="numeric" placeholder="reps" value={s.reps ?? ''} onChange={(e) => handleFieldEdit(s, 'reps', e.target.value)} /></td>
-                      <td><input type="text" inputMode="numeric" placeholder="tempo" value={s.tempo ?? ''} onChange={(e) => handleFieldEdit(s, 'tempo', e.target.value)} /></td>
-                      <td>{s.value != null ? Number(s.value).toFixed(2) : '—'}</td>
-                      <td><button className="btn" type="button" onClick={() => handleNextSet(slot, s)} aria-label="Next set">Next<span className="next-word"> Set</span></button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="sub" style={{ margin: '4px 0 0' }}>exercise workload: <b style={{ color: 'var(--white)' }}>{(Math.round(sub * 100) / 100).toFixed(2)}</b></p>
-          </div>
-        )
-      })}
+          <button className="btn ghost" type="button" onClick={handleAddExercise} style={{ marginBottom: 16 }}>+ Next Exercise</button>
+        </Section>
+      )}
 
-      <button className="btn ghost" type="button" onClick={handleAddExercise}>+ Next Exercise</button>
+      {speedRows.length > 0 && (
+        <Section number={numberOf('speed')} title="Speed/Agility" note={countOf(speedRows.length)} open={!!open.speed} onToggle={() => setSection('speed')}>
+          <SectionRows rows={speedRows} custom={customExercises} onAddNew={onAddNewExercise} onSave={handleChangeRow} />
+        </Section>
+      )}
+
+      {finisher.length > 0 && (
+        <Section number={numberOf('finisher')} title="Finisher" open={!!open.finisher} onToggle={() => setSection('finisher')}>
+          <p className="sub" style={{ margin: 0 }}>{finisher.join(' · ')}</p>
+        </Section>
+      )}
+
+      {liftSlots.length === 0 && (
+        <button className="btn ghost" type="button" onClick={handleAddExercise}>+ Add lift exercise</button>
+      )}
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
         <button className="btn primary" type="button" onClick={handleDone} disabled={finishing}>{finishing ? 'Saving…' : 'Done'}</button>
         {coach && <button className="btn ghost" type="button" onClick={handleCancel}>Cancel</button>}

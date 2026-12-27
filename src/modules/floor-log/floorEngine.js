@@ -8,6 +8,20 @@ import { codeLetter, resolveSession } from '../build-program/engine/session'
 import { wkMatch } from '../build-program/engine/workload'
 import { applyEdits } from '../build-program/engine/edits'
 
+// Floor Log's numbered sections. Lift rows keep exercise_index 0-99;
+// warm-up, coordination and speed rows have their own ranges, so the
+// index alone says which section a saved row belongs to.
+export const SECTION_BASE = { warmup: 100, coord: 150, cond: 200 }
+export const isSectionIndex = (i) => i >= SECTION_BASE.warmup
+export const sectionOfIndex = (i) => (i >= SECTION_BASE.cond ? 'speed' : i >= SECTION_BASE.warmup ? 'warmup' : 'lift')
+
+// A warm-up / speed row the athlete or coach changed on Floor Log. Kept in
+// `purpose` (no column of its own); such a day is never re-seeded.
+const CHANGED = ' · changed'
+export const isChangedRow = (row) => String(row?.purpose || '').endsWith(CHANGED)
+export const purposeLabel = (purpose) => String(purpose || '').replace(CHANGED, '')
+export const markChanged = (purpose) => purposeLabel(purpose) + CHANGED
+
 // Ported from reference/reference:Index.html (setsRepsFrom, ~line 3118).
 export function setsRepsFrom(vol) {
   const rx = String(vol).split(' ')[0]
@@ -72,7 +86,7 @@ export function weekOfDate(program, dateISO) {
 // `edits` (program_edits rows) + `athleteId` lay the coach's calendar edits
 // over the generated day — whole-program ones, then that athlete's own.
 export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits = null, athleteId = null) {
-  if (!program || !program.start_date) return { offday: true, prescribed: [], defaultDayIndex: null }
+  if (!program || !program.start_date) return { offday: true, prescribed: [], sections: [], finisher: [], defaultDayIndex: null }
   const days = (program.constraints || {}).days || {}
   const activeDayNames = DAYS.filter((d) => days[d])
   const hit = buildCalMap(program.start_date, days)[dateISO]
@@ -80,7 +94,7 @@ export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits
   const dayIndex = chosenDayIndex != null && chosenDayIndex < activeDayNames.length ? chosenDayIndex : defaultDayIndex
   const week = hit ? hit.week : weekOfDate(program, dateISO)
   if (dayIndex == null || week == null) {
-    return { offday: true, prescribed: [], week, defaultDayIndex, trainingDays: activeDayNames.length }
+    return { offday: true, prescribed: [], sections: [], finisher: [], week, defaultDayIndex, trainingDays: activeDayNames.length }
   }
 
   const wd = activeDayNames[dayIndex]
@@ -88,24 +102,27 @@ export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits
   const generated = resolveSession(week, dayIndex, days[wd], cx)
   const sess = edits?.length ? applyEdits(generated, edits, { dayIndex, athleteId }) : generated
 
-  // The lift blocks, in order — plus any exercise a coach added to the
-  // warm-up or conditioning on the calendar (those blocks' own rows stay
-  // off Floor Log). A swapped-in or added exercise that isn't in the exercise
+  // `prescribed` = the lift rows (set boxes); `sections` = warm-up,
+  // coordination and speed rows (a plain list), everything Build Program
+  // shows for the day. A swapped-in or added lift that isn't in the exercise
   // database (a facility's own) keeps its name, with no coefficient.
   const prescribed = []
+  const sections = []
+  const next = { ...SECTION_BASE }
+  let finisher = []
   sess.blocks.forEach((b) => {
-    const rows = b.kind === 'lift' ? b.rows : b.kind === 'warmup' || b.kind === 'cond' ? b.rows.filter((r) => r.added) : []
-    rows.forEach((row) => {
-      const custom = row.added || row.exEdit
-      const exercise = row.wkKey || wkMatch(row.ex) || (custom ? row.ex : '')
+    if (b.kind === 'finisher') { finisher = b.ideas || []; return }
+    b.rows.forEach((row) => {
       if (b.kind !== 'lift') {
-        prescribed.push({ exercise, target: row.vol, prescribed: row.ex, purpose: b.kind === 'warmup' ? 'Warm-Up' : 'Conditioning', reps: null })
+        sections.push({ index: next[b.kind]++, exercise: row.ex, target: row.vol, prescribed: row.ex, purpose: row.purpose, reps: null })
         return
       }
+      const custom = row.added || row.exEdit
+      const exercise = row.wkKey || wkMatch(row.ex) || (custom ? row.ex : '')
       const { rx, reps } = setsRepsFrom(row.vol)
       prescribed.push({ exercise, target: rx, prescribed: row.ex, purpose: row.purpose, reps })
     })
   })
 
-  return { offday: false, week, wd, dayIndex, defaultDayIndex, trainingDays: activeDayNames.length, code: sess.code, prescribed }
+  return { offday: false, week, wd, dayIndex, defaultDayIndex, trainingDays: activeDayNames.length, code: sess.code, prescribed, sections, finisher }
 }

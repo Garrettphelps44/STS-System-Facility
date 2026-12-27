@@ -28,7 +28,9 @@ export const matchKey = (block, row) => (block.kind === 'warmup' ? row.purpose :
 // rows too: original_ex = "+" + the block's label pins them to that block
 // (if a rebuild puts a different block there, they stop applying), and
 // they're listed after the block's own rows, oldest first.
-export const addKey = (block) => '+' + block.label
+// (Speed/Agility blocks were called "Conditioning"; the stored key keeps the
+// old name so exercises already added to them still show.)
+export const addKey = (block) => '+' + block.label.replace(/^Speed\/Agility/, 'Conditioning')
 export const isAdd = (e) => String(e.original_ex || '').startsWith('+')
 
 export const exDisplay = (name) => (name ? name.charAt(0).toUpperCase() + name.slice(1) : '')

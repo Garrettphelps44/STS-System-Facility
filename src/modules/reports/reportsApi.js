@@ -46,6 +46,7 @@ export async function fetchFloorSessionTotals(facilityId, athleteId) {
     .from('floor_logs')
     .select('session_id, value')
     .in('session_id', ids)
+    .not('value', 'is', null)
   if (logErr) throw logErr
   const sums = {}
   logs.forEach((l) => { if (l.value != null) sums[l.session_id] = (sums[l.session_id] || 0) + Number(l.value) })

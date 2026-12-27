@@ -90,7 +90,7 @@ export function finisherIdeas(equipment) {
 }
 
 export const codeLetter = (i) => String.fromCharCode(65 + i)
-export const typeLabel = (t) => ({ lifting: 'Lifting', conditioning: 'Conditioning', both: 'Both · lift first' }[t] || t)
+export const typeLabel = (t) => ({ lifting: 'Lifting', conditioning: 'Speed/Agility', both: 'Both · lift first' }[t] || t)
 export function liftCount(total) { return Math.max(1, Math.floor((total - 15) / 15)) }
 export function condCount(total) { return Math.max(1, Math.floor((total - 15) / 15)) }
 export function bothAlloc(total) {
@@ -153,7 +153,7 @@ function liftingBlock(i, dayIndex, meso, week, cx) {
 function condBlockObj(j, dayIndex, cx) {
   const a = condItem(dayIndex + j, cx), b = condItem(dayIndex + j + 3, cx)
   return {
-    kind: 'cond', time: 15, label: 'Conditioning' + (j > 0 ? ' ' + (j + 1) : ''),
+    kind: 'cond', time: 15, label: 'Speed/Agility' + (j > 0 ? ' ' + (j + 1) : ''),
     rows: [{ purpose: 'Energy', ex: a.n, vol: 'work' }, { purpose: 'Energy', ex: b.n, vol: 'work' }],
   }
 }

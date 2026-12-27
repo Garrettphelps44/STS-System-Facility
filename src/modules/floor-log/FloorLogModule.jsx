@@ -5,6 +5,7 @@ import * as buildProgramApi from '../build-program/buildProgramApi'
 import * as exercisesApi from '../build-program/exercisesApi'
 import { fmtISO } from '../build-program/constants'
 import { AddPlayerModal } from './AddPlayerModal'
+import { isChangedRow } from './floorEngine'
 import { FloorLogSession } from './FloorLogSession'
 import * as floorLogApi from './floorLogApi'
 import * as attendanceApi from '../attendance/attendanceApi'
@@ -192,7 +193,7 @@ export function FloorLogModule({ active = true }) {
         const sess = await floorLogApi.ensureSession(facilityId, activeAthlete.id, date)
         const rows = await floorLogApi.fetchLogs(sess.id)
         const newName = programs.find((p) => p.id === newId)?.name || 'this program'
-        if (rows.some((r) => r.set_index > 0) && !window.confirm(`Move ${activeAthlete.name} to ${newName}? The ${date} session will be reloaded from it, clearing what's been logged in it.`)) return
+        if (rows.some((r) => r.set_index > 0 || isChangedRow(r)) && !window.confirm(`Move ${activeAthlete.name} to ${newName}? The ${date} session will be reloaded from it, clearing what's been logged or changed in it.`)) return
         await floorLogApi.switchSessionDay(sess.id, null)
       }
       await trackerApi.updateAthlete(activeAthlete.id, { program_id: newId })

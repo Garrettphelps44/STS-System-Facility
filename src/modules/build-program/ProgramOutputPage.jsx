@@ -101,18 +101,17 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
 
   // After an edit: refresh, then re-seed Floor Log days that were opened but
   // not logged yet so they pick it up (logged days are never touched).
-  // Warm-up edits don't touch Floor Log (it only carries the lift blocks).
-  async function afterEdit(scope, message, floorLog = true) {
+  async function afterEdit(scope, message) {
     await refreshEdits()
     const from = openDateKey > todayKey() ? openDateKey : todayKey()
     let kept = []
-    if (floorLog && !(scope === 'day' && openDateKey < todayKey())) {
+    if (!(scope === 'day' && openDateKey < todayKey())) {
       const ids = viewAthlete ? [viewAthlete.id] : onProgram.map((a) => a.id)
       ;({ kept } = await floorLogApi.resetUnloggedSessions(ids, from, scope === 'day' ? openDateKey : null))
     }
     const keptNames = kept.map((id) => roster.find((a) => a.id === id)?.name).filter(Boolean)
     setEditNotice(message + (keptNames.length
-      ? ` Already logged in Floor Log: ${keptNames.join(', ')} — what's logged stays; the change shows on their next unlogged day.`
+      ? ` Already logged or changed in Floor Log: ${keptNames.join(', ')} — what's there stays; the change shows on their next untouched day.`
       : ''))
   }
 
@@ -126,7 +125,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
     const stillCovered = scope === 'day' && editsAt(edits, { ...spot, athleteId: spot.athleteId })
       .some((e) => !(e.week_from === spot.week && e.week_to === spot.week))
     await api.resetProgramEdit(facilityId, spot, scope, stillCovered, { exercise: below.ex, vol: below.vol })
-    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: ${below.ex} back to plan${whoText()} (${scopeText(scope)}).`, row.kind === 'lift')
+    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: ${below.ex} back to plan${whoText()} (${scopeText(scope)}).`)
   }
 
   async function handleSaveRow(row, below, next, scope) {
@@ -138,7 +137,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
     if (change.exercise == null && change.vol == null) return handleResetRow(row, below, scope)
     await api.saveProgramEdit(facilityId, spotFor(row), scope, change)
     const name = change.exercise ? change.exercise.charAt(0).toUpperCase() + change.exercise.slice(1) : below.ex
-    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: ${name} · ${next.vol}${whoText()} (${scopeText(scope)}).`, row.kind === 'lift')
+    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: ${name} · ${next.vol}${whoText()} (${scopeText(scope)}).`)
   }
 
   async function handleAddExercise(block, blockIndex, next, scope) {
@@ -269,7 +268,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
 
       <div className="sub" style={{ display: 'flex', gap: 16, margin: '0 0 12px' }}>
         <span style={{ color: '#3b82f6', fontWeight: 700 }}>● Lifting</span>
-        <span style={{ color: '#f59e0b', fontWeight: 700 }}>● Conditioning</span>
+        <span style={{ color: '#f59e0b', fontWeight: 700 }}>● Speed/Agility</span>
         <span style={{ color: '#a855f7', fontWeight: 700 }}>● Both</span>
       </div>
 
