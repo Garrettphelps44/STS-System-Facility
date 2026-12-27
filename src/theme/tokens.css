@@ -533,8 +533,8 @@ th {
 .roster-compact .field > .lab { margin-bottom: 4px; }
 .roster-compact input:not([type='checkbox']):not([type='radio']),
 .roster-compact select { padding: 7px 10px; }
-.roster-compact .roster-bar { display: flex; align-items: flex-end; gap: 10px; flex-wrap: nowrap; }
-.roster-compact .roster-bar .rb-search { flex: 1 1 auto; min-width: 0; }
+.roster-compact .roster-bar { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.roster-compact .roster-bar .rb-search { flex: 1 1 220px; min-width: 0; }
 .roster-compact .roster-bar .rb-search input { width: 100%; }
 .roster-compact .roster-bar .field:not(.rb-search) { flex: 0 0 auto; }
 .roster-compact .roster-bar .rb-count { margin: 0 0 9px; white-space: nowrap; flex: 0 0 auto; }
@@ -888,3 +888,54 @@ th {
 .fl-data-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; }
 .fl-data-modal { max-width: 420px; }
 .fl-data-modal .field input, .fl-data-modal .field select { width: 100%; }
+
+/* Reports: daily tracking choices and weekly-average cards */
+.report-daily { border: 0; padding: 0; margin: 0 0 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.report-daily legend { float: left; padding: 0; margin-right: 16px; }
+.report-daily label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.report-daily input { width: auto; }
+.dt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.dt-card { border: 1px solid var(--border-visible); border-radius: var(--radius); padding: 12px; break-inside: avoid; }
+.dt-label { font-size: 12px; font-weight: 700; color: var(--muted); }
+.dt-value { font-size: 26px; font-weight: 900; line-height: 1.2; }
+.dt-unit { font-size: 13px; font-weight: 600; color: var(--muted); }
+.dt-change { font-size: 12px; margin-bottom: 6px; }
+.dt-change .sub { font-size: 12px; }
+.dt-chart { display: block; width: 100%; max-width: 320px; height: auto; }
+.dt-axis { stroke: var(--line); stroke-width: 1; }
+.dt-line { fill: none; stroke: var(--green); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dt-dot { fill: var(--green); stroke: var(--panel); stroke-width: 2; }
+.dt-hit { fill: transparent; }
+.dt-point:hover .dt-dot { r: 6px; }
+.dt-ends { display: flex; justify-content: space-between; gap: 8px; max-width: 320px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dt-table { margin-top: 12px; }
+.dt-table summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+@media print { .dt-dot { stroke: none; } }
+
+/* Roster → Invite athletes */
+.invite-bulk { max-width: 520px; }
+.invite-bulk .field select { width: 100%; }
+.ib-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.ib-all { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.invite-bulk input[type='checkbox'] { width: auto; }
+.ib-list { list-style: none; margin: 8px 0 14px; padding: 0; max-height: 40vh; overflow-y: auto; border-top: 1px solid var(--line); }
+.ib-list li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.ib-name { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.ib-status { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.ib-joined { color: var(--green); }
+.ib-expired { color: var(--gold); }
+.qr-bg { fill: #fff; }
+.qr-fg { fill: #000; }
+
+/* The QR sheet is only for paper: it sits beside #root and, when it
+   exists, is the only thing printed. */
+.invite-sheet { display: none; }
+@media print {
+  body:has(> .invite-sheet) { background: #fff; color: #000; }
+  body:has(> .invite-sheet) > #root { display: none !important; }
+  .invite-sheet { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .is-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 3px; border: 1px dashed #888; padding: 10px 8px; font-size: 10px; break-inside: avoid; }
+  .is-card strong { font-size: 13px; }
+  .is-card .qr { width: 130px; height: 130px; }
+  .is-url { font-size: 7px; overflow-wrap: anywhere; }
+}

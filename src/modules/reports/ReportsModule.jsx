@@ -41,6 +41,24 @@ export function ReportsModule() {
   )
   const rangeSet = Boolean(range.from || range.to)
 
+  // Which daily metrics go on the report. Remembered on this device; body
+  // weight and other unranked ones start off, so nobody's shows up on a
+  // shared report without being ticked.
+  const prefsKey = `sts.reportDaily.${facilityId}`
+  const [dailyPrefs, setDailyPrefs] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(`sts.reportDaily.${facilityId}`)) || {} } catch { return {} }
+  })
+  const dailyChoices = report?.daily || []
+  const dailyOn = (row) => dailyPrefs[row.key] ?? row.rank
+  const shownReport = report && { ...report, daily: dailyChoices.filter(dailyOn) }
+
+  function toggleDaily(row) {
+    const next = { ...dailyPrefs, [row.key]: !dailyOn(row) }
+    setDailyPrefs(next)
+    try { localStorage.setItem(prefsKey, JSON.stringify(next)) } catch { /* private mode: lasts until reload */ }
+    setShareUrl('') // a link made earlier had the old choice
+  }
+
   function setRangeField(field, value) {
     setRange((r) => ({ ...r, [field]: value }))
     setShareUrl('') // a link made earlier was for the old range
@@ -91,7 +109,7 @@ export function ReportsModule() {
     setSharing(true)
     setError('')
     try {
-      const token = await api.createShare(facilityId, selectedId)
+      const token = await api.createShare(facilityId, selectedId, dailyChoices.filter(dailyOn).map((r) => r.key))
       // The link carries the date range, so it opens the same report.
       const params = new URLSearchParams()
       if (range.from) params.set('from', range.from)
@@ -158,6 +176,18 @@ export function ReportsModule() {
           <span className="rr-hint">{rangeSet ? 'Only data in this range' : 'Blank = all time · training load last 30 days'}</span>
         </div>
 
+        {!reportLoading && dailyChoices.length > 0 && (
+          <fieldset className="report-daily">
+            <legend className="lab">Daily tracking on this report</legend>
+            {dailyChoices.map((r) => (
+              <label key={r.key}>
+                <input type="checkbox" checked={dailyOn(r)} onChange={() => toggleDaily(r)} />
+                {r.label}
+              </label>
+            ))}
+          </fieldset>
+        )}
+
         {athletes.length === 0 && <p className="sub">No athletes yet — add one in Tracker first.</p>}
         {!selectedId && athletes.length > 1 && <p className="sub">Pick an athlete to see their report.</p>}
         {selectedId && reportLoading && <p className="sub">Loading report…</p>}
@@ -165,7 +195,7 @@ export function ReportsModule() {
 
       {report && !reportLoading && (
         <ReportCard
-          report={report}
+          report={shownReport}
           onPrint={() => window.print()}
           onShare={isAthlete ? undefined : (sharing ? undefined : handleShare)}
           shareUrl={shareUrl}

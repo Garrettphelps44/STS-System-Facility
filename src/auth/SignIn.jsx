@@ -1,10 +1,12 @@
 import { useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, badEmailLink } from '../lib/supabase'
+import { ForgotPassword } from './PasswordReset'
 
 export function SignIn({ onSwitchToSignUp }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(badEmailLink ? 'That emailed link has expired or was already used. Ask for a new one with “Forgot password?”.' : '')
+  const [forgot, setForgot] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
   async function handleSubmit(e) {
@@ -15,6 +17,8 @@ export function SignIn({ onSwitchToSignUp }) {
     setSubmitting(false)
     if (signInError) setError(signInError.message)
   }
+
+  if (forgot) return <ForgotPassword startEmail={email} onBack={() => setForgot(false)} />
 
   return (
     <div className="wrap" style={{ maxWidth: 420 }}>
@@ -37,6 +41,7 @@ export function SignIn({ onSwitchToSignUp }) {
         </label>
         {error && <p className="error-text" role="alert">{error}</p>}
         <button className="btn primary" type="submit" disabled={submitting}>Sign in</button>
+        <button className="btn ghost" type="button" onClick={() => setForgot(true)} style={{ marginTop: 10 }}>Forgot password?</button>
         <button className="btn ghost" type="button" onClick={onSwitchToSignUp} style={{ marginTop: 10 }}>Need an account? Create one</button>
       </form>
     </div>

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, arrivedFromResetLink } from '../lib/supabase'
 import * as brandingApi from '../modules/branding/brandingApi'
 import { applyBrandingVars } from '../theme/applyBranding'
 
@@ -12,6 +12,10 @@ const PENDING_KEY = 'sts_pending_signup'
 // Which of a user's several facility_members rows is "active" — per-user
 // because the same browser could see different logins over time.
 const currentFacilityKey = (userId) => `sts_current_facility:${userId}`
+
+// Set while someone who followed a reset link hasn't chosen the new
+// password yet, so a reload doesn't skip the screen.
+const RECOVERY_KEY = 'sts_recovering'
 
 const AuthContext = createContext(null)
 
@@ -37,6 +41,14 @@ export function AuthProvider({ children }) {
   // "Setting up…" only while that's actually happening.
   const [settingUp, setSettingUp] = useState(false)
   const pendingRun = useRef(null)
+  const [recovering, setRecovering] = useState(() => {
+    if (arrivedFromResetLink) sessionStorage.setItem(RECOVERY_KEY, '1')
+    return sessionStorage.getItem(RECOVERY_KEY) === '1'
+  })
+  const endRecovery = useCallback(() => {
+    sessionStorage.removeItem(RECOVERY_KEY)
+    setRecovering(false)
+  }, [])
 
   const membership = currentFacilityId
     ? memberships.find((m) => m.facilityId === currentFacilityId) ?? null
@@ -136,7 +148,12 @@ export function AuthProvider({ children }) {
       if (active) setLoading(false)
     })
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        sessionStorage.setItem(RECOVERY_KEY, '1')
+        setRecovering(true)
+      }
+      if (event === 'SIGNED_OUT' || event === 'USER_UPDATED') endRecovery()
       resolveSession(nextSession)
     })
 
@@ -144,7 +161,7 @@ export function AuthProvider({ children }) {
       active = false
       sub.subscription.unsubscribe()
     }
-  }, [resolveSession])
+  }, [resolveSession, endRecovery])
 
   const loadBranding = useCallback(async (facilityId) => {
     if (!facilityId) return null
@@ -182,6 +199,12 @@ export function AuthProvider({ children }) {
     setMemberships([])
     setCurrentFacilityId(null)
   }, [])
+
+  const updatePassword = useCallback(async (password) => {
+    const { error } = await supabase.auth.updateUser({ password })
+    if (error) throw error
+    endRecovery()
+  }, [endRecovery])
 
   // Re-reads this login's membership rows without touching which facility
   // is currently active (unless that one no longer exists — e.g. removed).
@@ -227,6 +250,8 @@ export function AuthProvider({ children }) {
         settingUp,
         joinWithInvite,
         signOut,
+        recovering,
+        updatePassword,
         refreshMembership: refreshMemberships,
       }}
     >

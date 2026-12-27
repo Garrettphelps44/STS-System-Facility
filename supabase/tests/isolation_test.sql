@@ -925,8 +925,8 @@ begin;
   do $$
   begin
     begin
-      insert into public.test_entries (facility_id, athlete_id, date, metric_key, value)
-      values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1111111-0000-0000-0000-000000000001', current_date + 5, 'vert', 30);
+      insert into public.test_entries (facility_id, athlete_id, date, metric_key, value, source)
+      values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1111111-0000-0000-0000-000000000001', current_date + 5, 'vert', 30, 'daily');
       insert into _test_results (check_name, passed, detail)
       values ('athlete A can record own test entry', true, 'write succeeded');
     exception when others then
@@ -957,8 +957,8 @@ begin;
   do $$
   begin
     begin
-      insert into public.test_entries (facility_id, athlete_id, date, metric_key, value)
-      values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a2222222-0000-0000-0000-000000000002', current_date + 5, 'vert', 30);
+      insert into public.test_entries (facility_id, athlete_id, date, metric_key, value, source)
+      values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a2222222-0000-0000-0000-000000000002', current_date + 5, 'vert', 30, 'daily');
       insert into _test_results (check_name, passed, detail)
       values ('athlete A cannot record a teammate''s test entry', false, 'write succeeded — RLS did not block it');
     exception when others then
@@ -995,6 +995,77 @@ begin;
     insert into _test_results (check_name, passed, detail)
     values ('athlete A cannot delete a test entry', n = 0, n || ' row(s) deleted');
   end $$;
+commit;
+
+-- 3ay. Added with 0018: athlete A cannot record a 'test' entry, only daily ones.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      insert into public.test_entries (facility_id, athlete_id, date, metric_key, value, source)
+      values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1111111-0000-0000-0000-000000000001', current_date + 6, 'vert', 99, 'test');
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot record a test-type entry', false, 'write succeeded — RLS did not block it');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot record a test-type entry', true, 'write correctly rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3az. Added with 0018: athlete A cannot change a test a coach recorded
+--      (the seeded vert for today is one) — 0 rows.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.test_entries set value = 99 where athlete_id = 'a1111111-0000-0000-0000-000000000001' and date = current_date and metric_key = 'vert';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot change a coach''s test entry', n = 0, n || ' row(s) updated');
+  end $$;
+commit;
+
+-- 3ba. Added with 0018: athlete A cannot turn their daily entry into a test.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  begin
+    begin
+      update public.test_entries set source = 'test' where athlete_id = 'a1111111-0000-0000-0000-000000000001' and date = current_date + 5 and metric_key = 'vert';
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot relabel a daily entry as a test', false, 'write succeeded — RLS did not block it');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('athlete A cannot relabel a daily entry as a test', true, 'write correctly rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3bb. Added with 0018: a share link with no daily metrics chosen returns
+--      no daily rows (A1 has one daily row by now, from 3at).
+begin;
+  insert into public.report_shares (id, facility_id, athlete_id, token)
+  values ('a9111111-0000-0000-0000-000000000009', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1111111-0000-0000-0000-000000000001', 'isolation-test-share');
+  insert into _test_results (check_name, passed, detail)
+  select 'share link hides daily data unless chosen', count(*) = 0, 'got ' || count(*) || ' daily row(s)'
+  from jsonb_array_elements(public.get_shared_report('isolation-test-share') -> 'testEntries') e
+  where e ->> 'source' = 'daily';
+commit;
+
+-- 3bc. Added with 0018: positive — the same link shows a daily metric once
+--      it is chosen.
+begin;
+  update public.report_shares set daily_keys = '{vert}' where token = 'isolation-test-share';
+  insert into _test_results (check_name, passed, detail)
+  select 'share link shows the chosen daily metric', count(*) = 1, 'got ' || count(*) || ' daily row(s)'
+  from jsonb_array_elements(public.get_shared_report('isolation-test-share') -> 'testEntries') e
+  where e ->> 'source' = 'daily';
 commit;
 
 -- ---------------------------------------------------------------------

@@ -13,7 +13,7 @@ function heightLabel(a) {
     : '—'
 }
 
-export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, onDelete, existingNames, sports, teams, onUpload }) {
+export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, onDelete, existingNames, sports, teams, onUpload, onInvite }) {
   // Type part of a name and only matching athletes show (on top of the
   // View/Sex filters). Case-insensitive, anywhere in the name.
   const [search, setSearch] = useState('')
@@ -113,6 +113,7 @@ export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, on
         {filterFields}
         <button className="btn primary rb-add" type="button" onClick={() => setShowAdd(true)}>+ Add</button>
         <button className="btn ghost rb-add" type="button" onClick={() => { setNotice(''); setShowUpload(true) }}>Upload list</button>
+        <button className="btn ghost rb-add" type="button" onClick={onInvite} disabled={!totalCount}>Invite athletes</button>
         <span className="sub rb-count" role="status">
           {filtered ? `Showing ${shown.length} of ${totalCount}` : `${totalCount} athlete${totalCount !== 1 ? 's' : ''}`}
         </span>

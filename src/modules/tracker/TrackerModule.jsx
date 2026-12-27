@@ -5,6 +5,7 @@ import * as attendanceApi from '../attendance/attendanceApi'
 import { Roster } from './Roster'
 import { TestDatabase } from './TestDatabase'
 import { Leaderboards } from './Leaderboards'
+import { BulkInviteModal } from './BulkInviteModal'
 
 const SUBTABS = [
   { key: 'roster', label: 'Roster' },
@@ -27,7 +28,8 @@ export function TrackerModule() {
   const [filter, setFilter] = useState({ sport: '', sex: '' })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [teams, setTeams] = useState([]) // for the mass upload's optional Team
+  const [teams, setTeams] = useState([]) // for mass upload and bulk invite
+  const [inviting, setInviting] = useState(false)
 
   // Not part of the main load: the roster works without teams.
   useEffect(() => {
@@ -171,6 +173,7 @@ export function TrackerModule() {
             sports={sports}
             teams={teams}
             onUpload={handleUpload}
+            onInvite={() => setInviting(true)}
             onAdd={async (input) => {
               await api.addAthlete(facilityId, input)
               await refreshAthletes()
@@ -186,6 +189,16 @@ export function TrackerModule() {
           />
         )
       })()}
+
+      {inviting && (
+        <BulkInviteModal
+          facilityId={facilityId}
+          facilityName={membership.facilityName}
+          athletes={athletes}
+          teams={teams}
+          onClose={() => setInviting(false)}
+        />
+      )}
 
       {subtab === 'db' && (
         <TestDatabase

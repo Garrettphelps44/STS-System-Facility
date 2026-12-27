@@ -1,4 +1,5 @@
 import { TrainingLoadChart } from './TrainingLoadChart'
+import { DailyTracking } from './DailyTracking'
 
 function StatCard({ label, value }) {
   return (
@@ -24,7 +25,7 @@ export function rangeLabel(range) {
 // PSC (planned) / ASC (actual) at Garrett's call. Reused as-is by both the
 // authenticated in-app view and the anonymous share-link view.
 export function ReportCard({ report, onPrint, onShare, shareUrl }) {
-  const { name, sport, sex, generated, tests, attendance, program, trainingLoad, range, history, assessment, branding } = report
+  const { name, sport, sex, generated, tests, attendance, program, trainingLoad, range, history, daily, assessment, branding } = report
   const rangeText = rangeLabel(range)
   // Step 4: the facility's own name/logo, not STS's — this is what a
   // parent or sport coach opening a share link should see. Falls back to
@@ -103,6 +104,8 @@ export function ReportCard({ report, onPrint, onShare, shareUrl }) {
           <p className="sub">{range ? 'No tests in this date range.' : 'No test data recorded yet.'}</p>
         )}
       </div>
+
+      {daily?.length > 0 && <DailyTracking rows={daily} />}
 
       <div className="panel">
         <p className="eyebrow">Training Load — {rangeText || 'Last 30 Days'}</p>

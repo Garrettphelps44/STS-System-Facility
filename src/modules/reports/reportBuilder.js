@@ -46,6 +46,53 @@ export function computeTestsSection(entries, metrics) {
   return { count: dates.length, first: dates[0], last: dates[dates.length - 1], rows }
 }
 
+// The Monday (ISO date) of the week a date falls in.
+export function weekStart(iso) {
+  const d = new Date(`${iso}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7))
+  return d.toISOString().slice(0, 10)
+}
+
+// Daily numbers (Floor Log's Data row) as one average per week per metric,
+// so progression reads through the day-to-day noise. There is no "best":
+// these aren't tests. `dir` is neutral for unranked metrics (body weight),
+// where up isn't good or bad by itself.
+export function computeDailySection(entries, metrics) {
+  const rows = metrics
+    .map((m) => {
+      const byWeek = new Map()
+      entries.forEach((e) => {
+        if (e.metric_key !== m.key || e.value == null) return
+        const v = metVal(m, Number(e.value))
+        if (v == null || isNaN(v)) return
+        const week = weekStart(e.date)
+        if (!byWeek.has(week)) byWeek.set(week, [])
+        byWeek.get(week).push(v)
+      })
+      if (!byWeek.size) return null
+      const weeks = [...byWeek.keys()].sort().map((week) => {
+        const values = byWeek.get(week)
+        return { week, avg: values.reduce((a, b) => a + b, 0) / values.length, n: values.length }
+      })
+      const digits = m.key === 'fly' || m.key === 'rsi' ? 2 : 1
+      const change = weeks.length > 1 ? Number((weeks[weeks.length - 1].avg - weeks[0].avg).toFixed(digits)) : null
+      let dir = 'flat'
+      if (change && m.rank !== false) dir = (m.higher_is_better ? change > 0 : change < 0) ? 'up' : 'down'
+      return {
+        key: m.key,
+        label: m.label,
+        unit: m.key === 'fly' ? 'mph' : m.unit || '',
+        rank: m.rank !== false,
+        digits,
+        weeks,
+        change,
+        dir,
+      }
+    })
+    .filter(Boolean)
+  return rows.length ? rows : null
+}
+
 export function computeAttendanceSection(rows) {
   if (!rows.length) return null
   const sessions = rows.length
@@ -114,7 +161,9 @@ export function computeHistorySection(entries, metrics) {
 export function buildReport(athlete, raw, branding = null, range = null) {
   const r = normalizeRange(range)
   const keep = (row) => !r || ((!r.from || row.date >= r.from) && (!r.to || row.date <= r.to))
-  const entries = raw.entries.filter(keep)
+  const all = raw.entries.filter(keep)
+  const entries = all.filter((e) => e.source !== 'daily') // tests
+  const daily = all.filter((e) => e.source === 'daily')
   const attendanceRows = raw.attendanceRows.filter(keep)
   const floorSessions = raw.floorSessions.filter(keep)
   const { metrics, assessment } = raw
@@ -129,6 +178,7 @@ export function buildReport(athlete, raw, branding = null, range = null) {
     trainingLoad: computeTrainingLoad(floorSessions, !r),
     range: r,
     history: computeHistorySection(entries, metrics),
+    daily: computeDailySection(daily, metrics),
     assessment: assessment?.psc != null ? { psc: assessment.psc, assessedOn: assessment.assessed_on } : null,
     branding,
   }

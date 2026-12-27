@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import { SignIn } from './auth/SignIn'
 import { SignUp } from './auth/SignUp'
+import { SetPassword } from './auth/PasswordReset'
 import { NoFacility } from './auth/NoFacility'
 import { AppShell } from './app/AppShell'
 import { SharedReportPage } from './modules/reports/SharedReportPage'
 
 function Gate() {
-  const { session, membership, loading, settingUp } = useAuth()
+  const { session, membership, loading, settingUp, recovering } = useAuth()
   const [screen, setScreen] = useState(
     new URLSearchParams(window.location.search).has('invite') ? 'signup' : 'signin'
   )
@@ -21,6 +22,8 @@ function Gate() {
       <SignUp onSwitchToSignIn={() => setScreen('signin')} />
     )
   }
+
+  if (recovering) return <SetPassword />
 
   if (!membership) {
     // Still joining / creating the facility → wait. Done and still no

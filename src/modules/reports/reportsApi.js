@@ -1,21 +1,22 @@
 import { supabase } from '../../lib/supabase'
+import { fetchAllRows } from '../../lib/fetchAllRows'
 
 export async function fetchTestEntries(facilityId, athleteId) {
-  const { data, error } = await supabase
+  return fetchAllRows(() => supabase
     .from('test_entries')
-    .select('date, metric_key, value')
+    .select('date, metric_key, value, source')
     .eq('facility_id', facilityId)
     .eq('athlete_id', athleteId)
-  if (error) throw error
-  return data
+    .order('id'))
 }
 
 export async function fetchMetrics(facilityId) {
   const { data, error } = await supabase
     .from('metrics')
-    .select('key, label, unit, higher_is_better')
+    .select('key, label, unit, higher_is_better, rank')
     .eq('facility_id', facilityId)
     .eq('active', true)
+    .order('created_at')
   if (error) throw error
   return data
 }
@@ -82,10 +83,12 @@ export async function fetchAllReportData(facilityId, athleteId) {
 // Owner/coach only — blocked at the DB level by report_shares' write
 // policy (can_write_facility) even if this were somehow called by an
 // athlete-role session, not just hidden in the UI.
-export async function createShare(facilityId, athleteId) {
+// `dailyKeys` = the daily metrics the link may show (0018); the database
+// sends no other daily numbers to whoever opens it.
+export async function createShare(facilityId, athleteId, dailyKeys = []) {
   const { data, error } = await supabase
     .from('report_shares')
-    .insert({ facility_id: facilityId, athlete_id: athleteId })
+    .insert({ facility_id: facilityId, athlete_id: athleteId, daily_keys: dailyKeys })
     .select('token')
     .single()
   if (error) throw error

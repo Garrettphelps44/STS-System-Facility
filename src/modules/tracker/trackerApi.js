@@ -1,4 +1,5 @@
 import { supabase } from '../../lib/supabase'
+import { fetchAllRows } from '../../lib/fetchAllRows'
 import { DEFAULT_METRICS } from './metrics'
 
 // ---------- athletes ----------
@@ -133,29 +134,35 @@ export async function deactivateMetric(id) {
 
 // ---------- test entries ----------
 
-// Fetches every entry for the facility in one shot; Test Database (one
-// date at a time) and Leaderboards (all dates) both derive their view
-// from this same in-memory set, refetched after any mutation.
+// test_entries.source (0018) keeps two kinds apart: 'test' (Test Database)
+// and 'daily' (Floor Log's Data row). Bests, leaderboards, formula columns
+// and the report's testing sections only ever see tests.
+
+// Every test entry for the facility in one shot; Test Database (one date at
+// a time) and Leaderboards (all dates) both derive their view from this
+// same in-memory set, refetched after any mutation.
 export async function fetchEntries(facilityId) {
-  const { data, error } = await supabase
+  return fetchAllRows(() => supabase
     .from('test_entries')
     .select('id, athlete_id, date, metric_key, value')
     .eq('facility_id', facilityId)
-  if (error) throw error
-  return data
+    .eq('source', 'test')
+    .order('id'))
 }
 
-// One athlete's recorded numbers for one date (Floor Log's Data section).
+// One athlete's recorded numbers for one date, both kinds (Floor Log's
+// Data section).
 export async function fetchDayEntries(athleteId, date) {
   const { data, error } = await supabase
     .from('test_entries')
-    .select('metric_key, value')
+    .select('metric_key, value, source')
     .eq('athlete_id', athleteId)
     .eq('date', date)
   if (error) throw error
   return data
 }
 
+// Test Database save. A test replaces a daily number recorded that day.
 export async function upsertEntry(facilityId, { athleteId, metricKey, date, value }) {
   if (value == null) {
     const { error } = await supabase
@@ -164,19 +171,52 @@ export async function upsertEntry(facilityId, { athleteId, metricKey, date, valu
       .eq('athlete_id', athleteId)
       .eq('metric_key', metricKey)
       .eq('date', date)
+      .eq('source', 'test')
     if (error) throw error
     return null
   }
   const { data, error } = await supabase
     .from('test_entries')
     .upsert(
-      { facility_id: facilityId, athlete_id: athleteId, metric_key: metricKey, date, value },
+      { facility_id: facilityId, athlete_id: athleteId, metric_key: metricKey, date, value, source: 'test' },
       { onConflict: 'athlete_id,metric_key,date' }
     )
     .select('id, athlete_id, date, metric_key, value')
     .single()
   if (error) throw error
   return data
+}
+
+// Floor Log's Data row. A daily number never replaces a test: insert, and
+// if something is already there only update it when it is a daily number.
+export async function saveDailyEntry(facilityId, { athleteId, metricKey, date, value }) {
+  const { error } = await supabase
+    .from('test_entries')
+    .insert({ facility_id: facilityId, athlete_id: athleteId, metric_key: metricKey, date, value, source: 'daily' })
+  if (!error) return
+  if (error.code !== '23505') throw error // 23505 = already one for that day
+  const { data, error: updateError } = await supabase
+    .from('test_entries')
+    .update({ value })
+    .eq('athlete_id', athleteId)
+    .eq('metric_key', metricKey)
+    .eq('date', date)
+    .eq('source', 'daily')
+    .select('id')
+  if (updateError) throw updateError
+  if (!data.length) throw new Error('A test was already recorded for this date — a daily number can’t replace it.')
+}
+
+// Coach/owner only (athletes can't delete): take back a mistaken daily number.
+export async function deleteDailyEntry({ athleteId, metricKey, date }) {
+  const { error } = await supabase
+    .from('test_entries')
+    .delete()
+    .eq('athlete_id', athleteId)
+    .eq('metric_key', metricKey)
+    .eq('date', date)
+    .eq('source', 'daily')
+  if (error) throw error
 }
 
 // ---------- custom formula columns (0013) ----------

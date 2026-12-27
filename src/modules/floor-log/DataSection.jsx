@@ -31,8 +31,14 @@ export function DataSection({ number, facilityId, athlete, date, coach, active }
   }, [facilityId, athlete.id, date, coach, active])
 
   async function save(metricKey, value) {
-    await trackerApi.upsertEntry(facilityId, { athleteId: athlete.id, metricKey, date, value })
-    setEntries((cur) => [...cur.filter((e) => e.metric_key !== metricKey), { metric_key: metricKey, value }])
+    await trackerApi.saveDailyEntry(facilityId, { athleteId: athlete.id, metricKey, date, value })
+    setEntries((cur) => [...cur.filter((e) => e.metric_key !== metricKey), { metric_key: metricKey, value, source: 'daily' }])
+    setOpen(false)
+  }
+
+  async function remove(metricKey) {
+    await trackerApi.deleteDailyEntry({ athleteId: athlete.id, metricKey, date })
+    setEntries((cur) => cur.filter((e) => e.metric_key !== metricKey))
     setOpen(false)
   }
 
@@ -58,6 +64,7 @@ export function DataSection({ number, facilityId, athlete, date, coach, active }
                 <span className="sub">{m.label}</span>{' '}
                 <b>{Number(e.value)}{m.unit ? ` ${m.unit}` : ''}</b>
                 {mph != null && <span className="sub"> · {mph.toFixed(2)} mph</span>}
+                {e.source === 'test' && <span className="sub"> · test</span>}
               </li>
             )
           })}
@@ -70,6 +77,7 @@ export function DataSection({ number, facilityId, athlete, date, coach, active }
           metrics={metrics}
           entries={entries}
           onSave={save}
+          onRemove={coach ? remove : undefined}
           onClose={() => setOpen(false)}
         />
       )}
