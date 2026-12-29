@@ -104,8 +104,8 @@ export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits
 
   // `prescribed` = the lift rows (set boxes); `sections` = warm-up,
   // coordination and speed rows (a plain list), everything Build Program
-  // shows for the day. A swapped-in or added lift that isn't in the exercise
-  // database (a facility's own) keeps its name, with no coefficient.
+  // shows for the day. A lift that isn't in the exercise database (some of
+  // the program's own, or a facility's) keeps its name, with no coefficient.
   const prescribed = []
   const sections = []
   const next = { ...SECTION_BASE }
@@ -117,8 +117,7 @@ export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits
         sections.push({ index: next[b.kind]++, exercise: row.ex, target: row.vol, prescribed: row.ex, purpose: row.purpose, reps: null })
         return
       }
-      const custom = row.added || row.exEdit
-      const exercise = row.wkKey || wkMatch(row.ex) || (custom ? row.ex : '')
+      const exercise = row.wkKey || wkMatch(row.ex) || row.ex
       const { rx, reps } = setsRepsFrom(row.vol)
       prescribed.push({ exercise, target: rx, prescribed: row.ex, purpose: row.purpose, reps })
     })

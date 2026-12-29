@@ -46,6 +46,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   const [slots, setSlots] = useState([])
   const [search, setSearch] = useState(null) // { exerciseIndex, query } — one open dropdown at a time
   const [finishing, setFinishing] = useState(false)
+  const [touched, setTouched] = useState(false) // a person has changed this day
   const openKey = athlete.id + '|' + date
   const [open, setOpen] = useState(() => openMemory.get(openKey) || {})
 
@@ -71,14 +72,15 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
       // no programmed session gets 5 blank boxes to build the athlete's own.
       // A program day opened before warm-up and speed rows existed gets them.
       const programRows = [...scheduled.prescribed, ...scheduled.sections]
-      if (!rows.length) {
+      // (A day someone emptied on purpose stays empty.)
+      if (!rows.length && !sess.edited_at) {
         if (!scheduled.offday && programRows.length) {
           rows = await api.seedExercises(facilityId, sess.id, athlete.id, programRows)
         } else if (scheduled.offday) {
           rows = await api.seedBlankExercises(facilityId, sess.id, athlete.id)
         }
       } else if (
-        !scheduled.offday && scheduled.sections.length
+        rows.length && !scheduled.offday && scheduled.sections.length
         && !rows.some((r) => isSectionIndex(r.exercise_index))
         && !rows.every((r) => r.prescribed == null)
       ) {
@@ -150,6 +152,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
       setAscOverride(sess.asc_override)
       setCtx(day)
       setSlots(groupLogs(rows))
+      setTouched(!!sess.edited_at)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -201,7 +204,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   const numberOf = (name) => order.indexOf(name) + 2
   const countOf = (n) => `${n} exercise${n === 1 ? '' : 's'}`
   // Anything entered that replacing this session's exercises would clear.
-  const hasEntries = slots.some((s) => s.sets.length > 1) || sectionRows.some(isChangedRow)
+  const hasEntries = touched || sectionRows.some(isChangedRow) || slots.some((s) => s.sets.length > 1 || s.sets.some((set) => set.logged_at))
 
   async function handleChangeRow(row, next) {
     await api.updateSectionRow(row.id, { ...next, purpose: markChanged(row.purpose) })
@@ -219,18 +222,21 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
 
   function handleFieldEdit(setRow, field, raw) {
     const value = field === 'tempo' ? (raw.trim() || null) : (raw === '' ? null : +raw)
-    patchLocalSet(setRow.id, { [field]: value })
-    api.updateSet(setRow.id, { [field]: value }).catch((err) => setError(err.message))
+    const patch = { [field]: value, logged_at: api.now() }
+    patchLocalSet(setRow.id, patch)
+    api.updateSet(setRow.id, patch).catch((err) => setError(err.message))
   }
 
   async function handleNextSet(slot, setRow) {
-    if (!(slot.exercise && EXDB[slot.exercise] != null)) {
+    // The search only opens on an empty box. An exercise with no workload
+    // value logs like any other — its value just stays empty.
+    if (!slot.exercise) {
       setSearch({ exerciseIndex: slot.exercise_index, query: '' })
       return
     }
     const value = wkValue(slot.exercise, athlete.height_feet, athlete.height_inches, setRow.set_index + 1, setRow.weight, setRow.reps, setRow.tempo)
     try {
-      await api.updateSet(setRow.id, { value })
+      await api.updateSet(setRow.id, { value, logged_at: api.now() })
       const isLast = setRow.set_index === slot.sets[slot.sets.length - 1].set_index
       if (isLast) {
         await api.addSet(facilityId, sessionId, athlete.id, slot, setRow.set_index + 1, {
@@ -247,6 +253,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
     setSearch(null)
     try {
       await api.setSlotExercise(sessionId, slot.exercise_index, name)
+      setTouched(true)
       await refresh()
     } catch (err) {
       setError(err.message)
@@ -266,6 +273,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   async function handleRemoveExercise(slot) {
     try {
       await api.removeExerciseSlot(sessionId, slot.exercise_index)
+      setTouched(true)
       await refresh()
     } catch (err) {
       setError(err.message)
@@ -276,6 +284,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
     const nextIndex = liftSlots.length ? Math.max(...liftSlots.map((s) => s.exercise_index)) + 1 : 0
     try {
       await api.addExerciseSlot(facilityId, sessionId, athlete.id, nextIndex)
+      setTouched(true)
       await refresh()
       setSection('lift', true)
     } catch (err) {
@@ -289,7 +298,8 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
     if (v === null) return
     const next = v.trim() === '' ? null : (isNaN(+v) ? ascOverride : +v)
     setAscOverride(next)
-    api.updateSession(sessionId, { asc_override: next }).catch((err) => setError(err.message))
+    setTouched(true)
+    api.updateSession(sessionId, { asc_override: next, edited_at: api.now() }).catch((err) => setError(err.message))
   }
 
   // ↻: re-calculate this day's PSC from the athlete's current Assessment
@@ -318,7 +328,8 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
 
   function handleProjectedChange(raw) {
     setProjected(raw)
-    api.updateSession(sessionId, { projected: raw === '' ? null : +raw }).catch((err) => setError(err.message))
+    setTouched(true)
+    api.updateSession(sessionId, { projected: raw === '' ? null : +raw, edited_at: api.now() }).catch((err) => setError(err.message))
   }
 
   // Done: make sure what's on screen is what's saved, then hand off so the
@@ -334,7 +345,9 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
       const sets = liftSlots.flatMap((s) => s.sets)
       await Promise.all([
         ...sets.map((set) => api.updateSet(set.id, { weight: set.weight ?? null, reps: set.reps ?? null, tempo: set.tempo ?? null })),
-        api.updateSession(sessionId, { projected: projected === '' || projected == null ? null : +projected }),
+        // Done also marks the day as theirs, so a later program change
+        // can't replace it.
+        api.updateSession(sessionId, { projected: projected === '' || projected == null ? null : +projected, edited_at: api.now() }),
       ])
       const saved = await api.fetchLogs(sessionId)
       const byId = new Map(saved.map((r) => [r.id, r]))
@@ -344,6 +357,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
         return !r || !same(r.weight, set.weight) || !same(r.reps, set.reps) || (r.tempo ?? null) !== (set.tempo ?? null)
       })
       if (mismatch) throw new Error('Some sets did not save — check your connection and tap Done again.')
+      setTouched(true)
       onDone?.()
     } catch (err) {
       setError(err.message)
@@ -501,7 +515,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
 
       {warmupRows.length > 0 && (
         <Section number={numberOf('warmup')} title="Warm-Up" note={countOf(warmupRows.length)} open={!!open.warmup} onToggle={() => setSection('warmup')}>
-          <SectionRows rows={warmupRows} custom={customExercises} onAddNew={onAddNewExercise} onSave={handleChangeRow} />
+          <SectionRows draftKey={openKey} rows={warmupRows} custom={customExercises} onAddNew={onAddNewExercise} onSave={handleChangeRow} />
         </Section>
       )}
 
@@ -549,8 +563,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
               </div>
               <p className="sub" style={{ margin: '4px 0' }}>
                 {slot.prescribed ? <>target: <b style={{ color: 'var(--white)' }}>{slot.target || ''}</b> · {slot.prescribed}</> : 'added exercise'}
-                {isCustom && <span className="sub"> · your exercise — no workload value yet</span>}
-                {slot.exercise && !hasCoeff && !isCustom && <span style={{ color: 'var(--gold)' }}> ⚠ pick a listed movement for a coefficient</span>}
+                {slot.exercise && !hasCoeff && <span className="sub"> · {isCustom ? 'your exercise — ' : ''}no workload value yet</span>}
               </p>
 
               <div style={{ overflowX: 'auto' }}>
@@ -586,7 +599,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
 
       {speedRows.length > 0 && (
         <Section number={numberOf('speed')} title="Speed/Agility" note={countOf(speedRows.length)} open={!!open.speed} onToggle={() => setSection('speed')}>
-          <SectionRows rows={speedRows} custom={customExercises} onAddNew={onAddNewExercise} onSave={handleChangeRow} />
+          <SectionRows draftKey={openKey} rows={speedRows} custom={customExercises} onAddNew={onAddNewExercise} onSave={handleChangeRow} />
         </Section>
       )}
 

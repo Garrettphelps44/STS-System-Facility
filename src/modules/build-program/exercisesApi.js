@@ -29,3 +29,15 @@ export function mergeExerciseNames(base, custom) {
   const seen = new Set(base.map((n) => n.toLowerCase()))
   return [...base, ...custom.filter((n) => !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()))]
 }
+
+// What the box holds, next to the list: a listed exercise, or a new name.
+// `maybe` = a new name that also partly matches listed ones, so it might
+// just be an unfinished search.
+export function checkExercise(value, names = EXNAMES, custom = []) {
+  const name = String(value || '').trim().replace(/\s+/g, ' ')
+  const all = mergeExerciseNames(names, custom)
+  const lc = name.toLowerCase()
+  const hit = all.find((n) => n.toLowerCase() === lc)
+  if (hit) return { name: hit, isNew: false, maybe: false }
+  return { name, isNew: !!name, maybe: !!name && all.some((n) => n.toLowerCase().includes(lc)) }
+}

@@ -1,5 +1,21 @@
 import { supabase } from '../../lib/supabase'
-import { isChangedRow } from './floorEngine'
+import { fetchAllRows } from '../../lib/fetchAllRows'
+import { isChangedRow, isSectionIndex, purposeLabel, resolveDaySession, SECTION_BASE } from './floorEngine'
+
+const LOG_COLS = 'id, exercise_index, exercise, target, prescribed, purpose, set_index, weight, reps, tempo, value, logged_at'
+
+// logged_at (a set) and edited_at (a day) mean a person did something —
+// auto-fill never sets them, and a day with either is never re-seeded (0019).
+export const now = () => new Date().toISOString()
+
+const todayISO = () => {
+  const t = new Date()
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
+}
+
+export async function touchSession(sessionId) {
+  await updateSession(sessionId, { edited_at: now() })
+}
 
 // Race-safe get-or-create for one athlete+date session, same pattern as
 // trackerApi's ensureDefaultMetrics: upsert+ignoreDuplicates instead of
@@ -13,7 +29,7 @@ export async function ensureSession(facilityId, athleteId, date) {
   if (upsertErr) throw upsertErr
   const { data, error } = await supabase
     .from('floor_sessions')
-    .select('id, date, projected, asc_override, day_index')
+    .select('id, date, projected, asc_override, day_index, edited_at')
     .eq('athlete_id', athleteId)
     .eq('date', date)
     .single()
@@ -71,7 +87,7 @@ export async function fetchAthleteExerciseHistory(facilityId, athleteId) {
 export async function fetchLogs(sessionId) {
   const { data, error } = await supabase
     .from('floor_logs')
-    .select('id, exercise_index, exercise, target, prescribed, purpose, set_index, weight, reps, tempo, value')
+    .select(LOG_COLS)
     .eq('session_id', sessionId)
     .order('exercise_index', { ascending: true })
     .order('set_index', { ascending: true })
@@ -113,7 +129,7 @@ export async function seedExercises(facilityId, sessionId, athleteId, prescribed
 // (or no longer on the calendar) stays where it is, and isn't listed twice.
 export async function addSectionRows(facilityId, sessionId, athleteId, sections, rows) {
   const old = rows.filter((r) => r.purpose === 'Warm-Up' || r.purpose === 'Conditioning')
-  const logged = new Set(old.filter((r) => r.set_index > 0 || r.weight != null).map((r) => r.exercise_index))
+  const logged = new Set(old.filter((r) => r.set_index > 0 || r.weight != null || r.logged_at).map((r) => r.exercise_index))
   const added = new Set(sections.filter((s) => s.purpose === 'Added').map((s) => s.prescribed))
   const moves = (r) => !logged.has(r.exercise_index) && added.has(r.prescribed)
   const movedIdx = [...new Set(old.filter(moves).map((r) => r.exercise_index))]
@@ -127,7 +143,7 @@ export async function addSectionRows(facilityId, sessionId, athleteId, sections,
 
 // A warm-up / speed exercise changed on Floor Log (one row, no sets).
 export async function updateSectionRow(id, { exercise, target, purpose }) {
-  const { error } = await supabase.from('floor_logs').update({ exercise, target, purpose }).eq('id', id)
+  const { error } = await supabase.from('floor_logs').update({ exercise, target, purpose, logged_at: now() }).eq('id', id)
   if (error) throw error
 }
 
@@ -149,13 +165,14 @@ export async function startOwnSession(facilityId, sessionId, athleteId) {
   if (logErr) throw logErr
   const { error } = await supabase
     .from('floor_sessions')
-    .update({ day_index: null, projected: null, asc_override: null })
+    .update({ day_index: null, projected: null, asc_override: null, edited_at: now() })
     .eq('id', sessionId)
   if (error) throw error
   return seedBlankExercises(facilityId, sessionId, athleteId)
 }
 
 export async function addExerciseSlot(facilityId, sessionId, athleteId, exerciseIndex) {
+  await touchSession(sessionId)
   const { data, error } = await supabase
     .from('floor_logs')
     .insert({
@@ -173,7 +190,7 @@ export async function addExerciseSlot(facilityId, sessionId, athleteId, exercise
       tempo: null,
       value: null,
     })
-    .select('id, exercise_index, exercise, target, prescribed, purpose, set_index, weight, reps, tempo, value')
+    .select(LOG_COLS)
     .single()
   if (error) throw error
   return data
@@ -183,6 +200,7 @@ export async function addExerciseSlot(facilityId, sessionId, athleteId, exercise
 // (denormalized, same style as the rest of this schema), so picking a
 // movement updates every row sharing that exercise_index at once.
 export async function setSlotExercise(sessionId, exerciseIndex, exercise) {
+  await touchSession(sessionId)
   const { error } = await supabase
     .from('floor_logs')
     .update({ exercise })
@@ -192,6 +210,8 @@ export async function setSlotExercise(sessionId, exerciseIndex, exercise) {
 }
 
 export async function removeExerciseSlot(sessionId, exerciseIndex) {
+  // Marked first: a removed exercise leaves no row to show it happened.
+  await touchSession(sessionId)
   const { error } = await supabase
     .from('floor_logs')
     .delete()
@@ -223,7 +243,7 @@ export async function addSet(facilityId, sessionId, athleteId, slot, setIndex, p
       tempo: patch.tempo ?? null,
       value: null,
     })
-    .select('id, exercise_index, exercise, target, prescribed, purpose, set_index, weight, reps, tempo, value')
+    .select(LOG_COLS)
     .single()
   if (error) throw error
   return data
@@ -237,37 +257,89 @@ export async function switchSessionDay(sessionId, dayIndex) {
   if (logErr) throw logErr
   const { error } = await supabase
     .from('floor_sessions')
-    .update({ day_index: dayIndex, projected: null, asc_override: null })
+    .update({ day_index: dayIndex, projected: null, asc_override: null, edited_at: null })
     .eq('id', sessionId)
   if (error) throw error
 }
 
+// A newly added exercise ("+ Add exercise" on the program calendar) also goes
+// on the days already started, from today on — at the end of its section.
+// It only ever inserts: nothing on the day is changed or removed. Days not
+// started yet, and days resetUnloggedSessions just cleared, pick it up when
+// they're seeded, so run this after that. `edit` is the new program_edits
+// row. Returns the athlete ids whose day got it.
+export async function appendAddedExercise(facilityId, athleteIds, program, edit) {
+  if (!athleteIds.length) return []
+  const { data: sessions, error } = await supabase
+    .from('floor_sessions')
+    .select('id, athlete_id, date, day_index, edited_at')
+    .in('athlete_id', athleteIds)
+    .gte('date', todayISO())
+  if (error) throw error
+  if (!sessions.length) return []
+  const logs = await fetchAllRows(() => supabase
+    .from('floor_logs')
+    .select('session_id, exercise_index, prescribed, purpose')
+    .in('session_id', sessions.map((s) => s.id))
+    .order('id'))
+
+  const got = new Set()
+  for (const s of sessions) {
+    const rows = logs.filter((l) => l.session_id === s.id)
+    if (!rows.length && !s.edited_at) continue // not started
+    if (rows.length && rows.every((r) => r.prescribed == null)) continue // the athlete's own session
+    // Resolving with only the new edit gives the row it adds to this day, if any.
+    const day = resolveDaySession(program, s.date, s.day_index, [edit], s.athlete_id)
+    const lift = day.prescribed.find((p) => p.purpose === 'Added')
+    const row = lift || day.sections.find((p) => p.purpose === 'Added')
+    if (!row) continue
+    // A day with no warm-up/speed rows at all gets every one, this included,
+    // the next time it's opened.
+    if (!lift && !rows.some((r) => isSectionIndex(r.exercise_index))) continue
+    const base = lift ? 0 : row.index >= SECTION_BASE.cond ? SECTION_BASE.cond : row.index >= SECTION_BASE.coord ? SECTION_BASE.coord : SECTION_BASE.warmup
+    const end = base === 0 ? SECTION_BASE.warmup : base === SECTION_BASE.cond ? Infinity : base + 50
+    const mine = rows.filter((r) => r.exercise_index >= base && r.exercise_index < end)
+    const name = String(row.prescribed).toLowerCase()
+    if (mine.some((r) => purposeLabel(r.purpose) === 'Added' && String(r.prescribed).toLowerCase() === name)) continue
+    const index = mine.length ? Math.max(...mine.map((r) => r.exercise_index)) + 1 : base
+    await seedExercises(facilityId, s.id, s.athlete_id, [{ ...row, index }])
+    got.add(s.athlete_id)
+  }
+  return [...got]
+}
+
 // After a program change made outside Floor Log (Attendance, or an edit
-// on the program calendar): sessions from `fromDate` (to `toDate`) on that were opened but not logged yet are reset so they
-// re-seed from the new program the next time they're opened. Sessions with
-// real sets logged, or a warm-up/speed exercise changed by hand, are left
-// exactly as they are — nothing entered is ever cleared from here. Returns
-// the athlete ids whose session was kept.
+// on the program calendar): sessions from `fromDate` (to `toDate`) on that
+// nobody has touched are reset so they re-seed from the new program the next
+// time they're opened. A day with a logged set, a changed row, or an
+// exercise a person added, swapped or removed is left exactly as it is, and
+// past days are never touched — nothing entered is ever cleared from here.
+// Returns the athlete ids whose session was kept.
 export async function resetUnloggedSessions(athleteIds, fromDate, toDate = null) {
   if (!athleteIds.length) return { kept: [] }
+  const today = todayISO()
   let q = supabase
     .from('floor_sessions')
-    .select('id, athlete_id')
+    .select('id, athlete_id, day_index, edited_at')
     .in('athlete_id', athleteIds)
-    .gte('date', fromDate)
+    .gte('date', fromDate > today ? fromDate : today)
   if (toDate) q = q.lte('date', toDate)
   const { data: sessions, error } = await q
   if (error) throw error
   if (!sessions.length) return { kept: [] }
   const ids = sessions.map((s) => s.id)
-  const [logged, changed] = await Promise.all([
-    supabase.from('floor_logs').select('session_id').in('session_id', ids).gt('set_index', 0),
-    supabase.from('floor_logs').select('session_id, purpose').in('session_id', ids).gte('exercise_index', 100).like('purpose', '%changed'),
+  // Paged: a row missed past the API's 1,000 limit would look untouched.
+  const logs = await fetchAllRows(() => supabase
+    .from('floor_logs')
+    .select('session_id, set_index, purpose, logged_at')
+    .in('session_id', ids)
+    .order('id'))
+  const keptIds = new Set([
+    ...sessions.filter((s) => s.edited_at).map((s) => s.id),
+    ...logs.filter((r) => r.logged_at || r.set_index > 0 || isChangedRow(r)).map((r) => r.session_id),
   ])
-  if (logged.error) throw logged.error
-  if (changed.error) throw changed.error
-  const keptIds = new Set([...logged.data, ...changed.data.filter(isChangedRow)].map((r) => r.session_id))
-  await Promise.all(sessions.filter((s) => !keptIds.has(s.id)).map((s) => switchSessionDay(s.id, null)))
+  // The training day picked for a session stays picked.
+  await Promise.all(sessions.filter((s) => !keptIds.has(s.id)).map((s) => switchSessionDay(s.id, s.day_index)))
   return { kept: [...new Set(sessions.filter((s) => keptIds.has(s.id)).map((s) => s.athlete_id))] }
 }
 

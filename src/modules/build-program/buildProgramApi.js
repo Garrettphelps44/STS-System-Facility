@@ -123,12 +123,13 @@ export async function resetProgramEdit(facilityId, s, scope, stillCovered, plann
 // "+ Add exercise" on a block. a = { programId, athleteId, dayIndex, week,
 // blockIndex, key } (key = engine/edits addKey(block)).
 export async function addDayExercise(facilityId, a, scope, { exercise, vol }) {
-  const { error } = await supabase.from('program_edits').insert({
+  const { data, error } = await supabase.from('program_edits').insert({
     facility_id: facilityId, program_id: a.programId, athlete_id: a.athleteId || null,
     day_index: a.dayIndex, week_from: a.week, week_to: scope === 'day' ? a.week : null,
     block_index: a.blockIndex, row_index: 0, original_ex: a.key, exercise, vol,
-  })
+  }).select(EDIT_COLS).single()
   if (error) throw error
+  return data
 }
 
 // Removes an added exercise on `week` only ('day') or from `week` on

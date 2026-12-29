@@ -166,21 +166,22 @@ export function FloorLogModule({ active = true }) {
 
   // Coach edits from the program calendar (0015): the whole-program ones
   // plus this athlete's own. A session isn't shown until the edits for its
-  // program + athlete are in, so a day is never seeded without them.
+  // program + athlete are in, so a day is never seeded without them — if
+  // they can't be read, there's an error and a Retry instead.
   // Re-read when the tab comes back; unchanged edits keep the same array,
-  // so an open session doesn't reload for nothing. If they can't be read
-  // (e.g. migration 0015 not run yet) Floor Log carries on without them.
-  const [edits, setEdits] = useState({ key: '', rows: [] })
+  // so an open session doesn't reload for nothing, and a failed re-read
+  // leaves the edits already loaded in place.
+  const [edits, setEdits] = useState({ key: '', rows: null, error: '' })
+  const [editsTry, setEditsTry] = useState(0)
   const editsKey = effectiveProgramId && currentId ? `${effectiveProgramId}|${currentId}` : ''
   useEffect(() => {
     if (!editsKey || !active) return
     let live = true
-    const keep = (rows) => setEdits((cur) => (cur.key === editsKey && JSON.stringify(cur.rows) === JSON.stringify(rows) ? cur : { key: editsKey, rows }))
     buildProgramApi.fetchProgramEdits(effectiveProgramId, currentId)
-      .then((rows) => live && keep(rows))
-      .catch((err) => { console.warn('Program edits unavailable:', err.message); if (live) keep([]) })
+      .then((rows) => live && setEdits((cur) => (cur.key === editsKey && JSON.stringify(cur.rows) === JSON.stringify(rows) ? cur : { key: editsKey, rows, error: '' })))
+      .catch((err) => live && setEdits((cur) => (cur.key === editsKey && cur.rows ? cur : { key: editsKey, rows: null, error: err.message })))
     return () => { live = false }
-  }, [editsKey, active, effectiveProgramId, currentId])
+  }, [editsKey, active, effectiveProgramId, currentId, editsTry])
 
   // Assign a program to the selected athlete only. The session open on
   // screen was built from their old program, so it's reloaded from the
@@ -193,7 +194,7 @@ export function FloorLogModule({ active = true }) {
         const sess = await floorLogApi.ensureSession(facilityId, activeAthlete.id, date)
         const rows = await floorLogApi.fetchLogs(sess.id)
         const newName = programs.find((p) => p.id === newId)?.name || 'this program'
-        if (rows.some((r) => r.set_index > 0 || isChangedRow(r)) && !window.confirm(`Move ${activeAthlete.name} to ${newName}? The ${date} session will be reloaded from it, clearing what's been logged or changed in it.`)) return
+        if ((sess.edited_at || rows.some((r) => r.set_index > 0 || r.logged_at || isChangedRow(r))) && !window.confirm(`Move ${activeAthlete.name} to ${newName}? The ${date} session will be reloaded from it, clearing what's been logged or changed in it.`)) return
         await floorLogApi.switchSessionDay(sess.id, null)
       }
       await trackerApi.updateAthlete(activeAthlete.id, { program_id: newId })
@@ -440,7 +441,13 @@ export function FloorLogModule({ active = true }) {
         <p className="sub">{isAthlete ? "Your login isn't linked to an athlete yet — ask your coach to re-send your invite." : 'Add an athlete above to start logging.'}</p>
       )}
       {program && activeAthlete && !date && <p className="sub">Pick a date.</p>}
-      {program && activeAthlete && date && edits.key === editsKey && (
+      {program && activeAthlete && date && edits.key === editsKey && edits.error && (
+        <div className="panel">
+          <p className="error-text" role="alert">Couldn't load the program changes for this day ({edits.error}). Check the connection and try again.</p>
+          <button className="btn" type="button" onClick={() => { setEdits({ key: '', rows: null, error: '' }); setEditsTry((n) => n + 1) }}>Retry</button>
+        </div>
+      )}
+      {program && activeAthlete && date && edits.key === editsKey && edits.rows && (
         <FloorLogSession
           key={activeAthlete.id + '|' + date}
           facilityId={facilityId}

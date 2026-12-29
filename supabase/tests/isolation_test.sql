@@ -1068,6 +1068,55 @@ begin;
   where e ->> 'source' = 'daily';
 commit;
 
+-- 3bd. Added with 0019: positive — athlete A can mark their own set logged
+--      and their own day changed.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int; m int;
+  begin
+    update public.floor_logs set logged_at = now() where session_id = 'a7111111-0000-0000-0000-000000000001';
+    get diagnostics n = row_count;
+    update public.floor_sessions set edited_at = now() where id = 'a7111111-0000-0000-0000-000000000001';
+    get diagnostics m = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A can mark own set logged and own day changed', n > 0 and m = 1, n || ' set(s), ' || m || ' session(s) updated');
+  end $$;
+commit;
+
+-- 3be. Added with 0019: athlete A cannot do that to teammate A2.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int; m int;
+  begin
+    update public.floor_logs set logged_at = now() where session_id = 'a7222222-0000-0000-0000-000000000002';
+    get diagnostics n = row_count;
+    update public.floor_sessions set edited_at = now() where id = 'a7222222-0000-0000-0000-000000000002';
+    get diagnostics m = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot mark a teammate''s set or day', n = 0 and m = 0, n || ' set(s), ' || m || ' session(s) updated');
+  end $$;
+commit;
+
+-- 3bf. Added with 0019: owner A cannot do that in facility B.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int; m int;
+  begin
+    update public.floor_logs set logged_at = now() where session_id = 'b7111111-0000-0000-0000-000000000001';
+    get diagnostics n = row_count;
+    update public.floor_sessions set edited_at = now() where id = 'b7111111-0000-0000-0000-000000000001';
+    get diagnostics m = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('owner A cannot mark facility B sets or days', n = 0 and m = 0, n || ' set(s), ' || m || ' session(s) updated');
+  end $$;
+commit;
+
 -- ---------------------------------------------------------------------
 -- 4. Report — back on the elevated connection role.
 -- ---------------------------------------------------------------------

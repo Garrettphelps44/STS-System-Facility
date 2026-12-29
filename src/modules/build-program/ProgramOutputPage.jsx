@@ -101,18 +101,29 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
 
   // After an edit: refresh, then re-seed Floor Log days that were opened but
   // not logged yet so they pick it up (logged days are never touched).
-  async function afterEdit(scope, message) {
+  // The change is already saved by the time this runs, so a failure here is
+  // reported in the notice rather than as "not saved". `added` is the new
+  // edit when an exercise was added: that also goes on days already started.
+  async function afterEdit(scope, message, created = false, added = null) {
     await refreshEdits()
     const from = openDateKey > todayKey() ? openDateKey : todayKey()
+    const ids = viewAthlete ? [viewAthlete.id] : onProgram.map((a) => a.id)
     let kept = []
-    if (!(scope === 'day' && openDateKey < todayKey())) {
-      const ids = viewAthlete ? [viewAthlete.id] : onProgram.map((a) => a.id)
-      ;({ kept } = await floorLogApi.resetUnloggedSessions(ids, from, scope === 'day' ? openDateKey : null))
+    let appended = []
+    let stale = ''
+    try {
+      if (!(scope === 'day' && openDateKey < todayKey())) {
+        ;({ kept } = await floorLogApi.resetUnloggedSessions(ids, from, scope === 'day' ? openDateKey : null))
+      }
+      if (added) appended = await floorLogApi.appendAddedExercise(facilityId, ids, await api.fetchProgram(draft.id), added)
+    } catch (err) {
+      stale = ` Saved, but Floor Log days already opened couldn't be refreshed (${err.message}).`
     }
-    const keptNames = kept.map((id) => roster.find((a) => a.id === id)?.name).filter(Boolean)
-    setEditNotice(message + (keptNames.length
-      ? ` Already logged or changed in Floor Log: ${keptNames.join(', ')} — what's there stays; the change shows on their next untouched day.`
-      : ''))
+    const namesOf = (list) => list.map((id) => roster.find((a) => a.id === id)?.name).filter(Boolean).join(', ')
+    const floor = added
+      ? appended.length ? ` Also put on the days already started for ${namesOf(appended)} — nothing logged was changed.` : ''
+      : kept.length ? ` Already logged or changed in Floor Log: ${namesOf(kept)} — what's there stays; the change shows on their next untouched day.` : ''
+    setEditNotice(message + (created ? ' Also added to your exercise list.' : '') + stale + floor)
   }
 
   const scopeText = (scope) => (scope === 'day' ? 'this day only' : `week ${openInfo.week} on`)
@@ -128,7 +139,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
     await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: ${below.ex} back to plan${whoText()} (${scopeText(scope)}).`)
   }
 
-  async function handleSaveRow(row, below, next, scope) {
+  async function handleSaveRow(row, below, next, scope, created) {
     // Only what differs from the plan underneath is stored.
     const change = {
       exercise: sameName(next.exercise, below.wkKey || below.ex) || sameName(next.exercise, below.ex) ? null : next.exercise,
@@ -137,16 +148,16 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
     if (change.exercise == null && change.vol == null) return handleResetRow(row, below, scope)
     await api.saveProgramEdit(facilityId, spotFor(row), scope, change)
     const name = change.exercise ? change.exercise.charAt(0).toUpperCase() + change.exercise.slice(1) : below.ex
-    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: ${name} · ${next.vol}${whoText()} (${scopeText(scope)}).`)
+    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: saved ${name} · ${next.vol}${whoText()} (${scopeText(scope)}).`, created)
   }
 
-  async function handleAddExercise(block, blockIndex, next, scope) {
-    await api.addDayExercise(facilityId, {
+  async function handleAddExercise(block, blockIndex, next, scope, created) {
+    const added = await api.addDayExercise(facilityId, {
       programId: draft.id, athleteId: viewAthlete?.id || null, dayIndex: openInfo.di, week: openInfo.week,
       blockIndex, key: addKey(block),
     }, scope, next)
     const name = next.exercise.charAt(0).toUpperCase() + next.exercise.slice(1)
-    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: added ${name} · ${next.vol} to ${block.label}${whoText()} (${scopeText(scope)}).`)
+    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: added ${name} · ${next.vol} to ${block.label}${whoText()} (${scopeText(scope)}).`, created, added)
   }
 
   async function handleRemoveAdded(row, scope) {
@@ -302,7 +313,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
                     ) : (
                       <td key={ci}>
                         {cell.hit ? (
-                          <button className="btn" type="button" aria-pressed={cell.key === openDateKey} data-type={cell.hit.type} onClick={() => setOpenDateKey(cell.key)}>
+                          <button className="btn" type="button" aria-pressed={cell.key === openDateKey} data-type={cell.hit.type} onClick={() => { setEditNotice(''); setOpenDateKey(cell.key) }}>
                             <span>{cell.day}</span>
                             <span>{cell.hit.code}</span>
                           </button>
@@ -336,6 +347,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
           onRemoveAdded={handleRemoveAdded}
           custom={customExercises}
           onAddNew={handleAddNewExercise}
+          notice={editNotice}
           dayName={openDayName}
           dateLabel={openDateLabel}
           weekNumber={openInfo.week}

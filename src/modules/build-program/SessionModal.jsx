@@ -1,14 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { typeLabel } from './engine/session'
 import { EDITABLE_KINDS, normalizeVol } from './engine/edits'
 import { PICKER_NAMES } from './engine/pickerNames'
 import { ExercisePicker } from './ExercisePicker'
+import { checkExercise } from './exercisesApi'
+import { UnsavedBar } from './UnsavedBar'
 
 // Warm-up and speed/agility doses are free text ("1–2 rounds", "6 x 20 yd");
 // lift rows must be sets x reps.
 const AMOUNT = {
   warmup: { start: '1–2 rounds', placeholder: '1–2 rounds', floor: ' (under Warm-Up)' },
-  cond: { start: '', placeholder: 'e.g. 6 x 20 yd, 8 min', floor: ' (under Speed/Agility)' },
+  cond: { start: '3 rounds', placeholder: 'e.g. 6 x 20 yd, 8 min', floor: ' (under Speed/Agility)' },
 }
 
 // Ported from reference/52weekprogram.html (modalHTML/sessionHTML,
@@ -25,10 +27,15 @@ const AMOUNT = {
 export function SessionModal({
   session, belowSession, dayName, dateLabel, weekNumber, onClose,
   canEdit = false, level = null, viewingName = '', onSaveRow, onResetRow,
-  onAddExercise, onRemoveAdded, custom = [], onAddNew,
+  onAddExercise, onRemoveAdded, custom = [], onAddNew, notice = '',
 }) {
   const [editing, setEditing] = useState(null) // "block|row"
+  const [dirty, setDirty] = useState(false) // the open editor has unsaved changes
+  const [leaving, setLeaving] = useState(null) // what was asked for while dirty
   if (!session) return null
+
+  // Closing, or opening another row, would drop what was typed: ask first.
+  const leave = (go) => (dirty ? setLeaving({ go }) : go())
 
   // A row pinned back to exactly the plan underneath (a one-day "back to
   // plan" inside a longer edit) isn't shown as edited.
@@ -53,7 +60,7 @@ export function SessionModal({
               Week {weekNumber} · Session {session.code} · {typeLabel(session.type)}
             </h2>
           </div>
-          <button className="btn ghost" type="button" onClick={onClose}>
+          <button className="btn ghost" type="button" onClick={() => leave(onClose)}>
             Close
           </button>
         </div>
@@ -104,7 +111,7 @@ export function SessionModal({
                                 type="button"
                                 aria-label={`Edit ${r.ex}`}
                                 aria-expanded={editing === key}
-                                onClick={() => setEditing(editing === key ? null : key)}
+                                onClick={() => leave(() => setEditing(editing === key ? null : key))}
                               >✎</button>
                             )}
                           </td>
@@ -126,8 +133,9 @@ export function SessionModal({
                                 level={level}
                                 custom={custom}
                                 onAddNew={onAddNew}
+                                onDirty={setDirty}
                                 onCancel={() => setEditing(null)}
-                                onSave={async (next, scope) => { await onSaveRow(r, below, next, scope); setEditing(null) }}
+                                onSave={async (next, scope, created) => { await onSaveRow(r, below, next, scope, created); setEditing(null) }}
                                 onReset={async (scope) => { await onResetRow(r, below, scope); setEditing(null) }}
                               />
                             )}
@@ -146,15 +154,16 @@ export function SessionModal({
                             level={level}
                             custom={custom}
                             onAddNew={onAddNew}
+                            onDirty={setDirty}
                             onCancel={() => setEditing(null)}
-                            onSave={async (next, scope) => { await onAddExercise(b, i, next, scope); setEditing(null) }}
+                            onSave={async (next, scope, created) => { await onAddExercise(b, i, next, scope, created); setEditing(null) }}
                           />
                         </td>
                       </tr>
                     ) : (
                       <tr>
                         <td colSpan={4} className="pe-add-cell">
-                          <button className="btn ghost pe-add-btn" type="button" onClick={() => setEditing(`${i}|add`)}>
+                          <button className="btn ghost pe-add-btn" type="button" onClick={() => leave(() => setEditing(`${i}|add`))}>
                             + Add exercise{level ? ` for ${viewingName}` : ''}
                           </button>
                         </td>
@@ -166,6 +175,17 @@ export function SessionModal({
             )}
           </div>
         ))}
+
+        {/* Pinned to the bottom of the screen, so it's seen wherever the
+            pop-up is scrolled to. */}
+        {leaving ? (
+          <UnsavedBar
+            onKeep={() => setLeaving(null)}
+            onDiscard={() => { const { go } = leaving; setLeaving(null); setDirty(false); setEditing(null); go() }}
+          />
+        ) : notice && (
+          <p className="att-notice pe-sticky" role="status">✓ {notice}</p>
+        )}
       </div>
     </div>
   )
@@ -199,16 +219,24 @@ function RemoveAdded({ row, onCancel, onRemove }) {
 }
 
 // mode 'edit' (✎ on a row) or 'add' (+ Add exercise at the end of a block).
-function RowEditor({ mode = 'edit', row, below, level, custom, onAddNew, onCancel, onSave, onReset }) {
+function RowEditor({ mode = 'edit', row, below, level, custom, onAddNew, onDirty, onCancel, onSave, onReset }) {
   const adding = mode === 'add'
   const warmup = row.kind === 'warmup'
   const amount = AMOUNT[row.kind] // warm-up / conditioning: free-text dose
-  const [exercise, setExercise] = useState(row.wkKey || row.ex)
-  const [vol, setVol] = useState(row.vol)
+  const [start] = useState(() => ({ exercise: row.wkKey || row.ex, vol: row.vol }))
+  const [exercise, setExercise] = useState(start.exercise)
+  const [confirmedNew, setConfirmedNew] = useState(false)
+  const [vol, setVol] = useState(start.vol)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const lv = level ? 'athlete' : 'program'
   const editedHere = !adding && (row.exEdit === lv || row.volEdit === lv)
+  const exerciseChanged = exercise.trim().toLowerCase() !== start.exercise.toLowerCase()
+  const dirty = exerciseChanged || vol !== start.vol
+  useEffect(() => {
+    onDirty(dirty)
+    return () => onDirty(false)
+  }, [dirty, onDirty])
 
   async function run(fn) {
     setBusy(true)
@@ -219,7 +247,13 @@ function RowEditor({ mode = 'edit', row, below, level, custom, onAddNew, onCance
     if (adding && !String(exercise || '').trim()) return setError('Pick an exercise (or add a new one).')
     const v = amount ? String(vol || '').trim() : normalizeVol(vol)
     if (!v) return setError(amount ? `Enter how much — e.g. "${amount.placeholder.replace(/^e\.g\. /, '')}".` : 'Sets × reps must start like 3x5 (anything after it, e.g. "3x5 · 70%", is kept).')
-    run(() => onSave({ exercise, vol: v }, scope))
+    const pick = exerciseChanged ? checkExercise(exercise, PICKER_NAMES[row.kind], custom) : { name: exercise, isNew: false }
+    if (pick.isNew && pick.maybe && !confirmedNew) return setError(`“${pick.name}” isn't on your list. Tap a match, or tap “+ Add ${pick.name} as a new exercise”.`)
+    // One tap: a new name goes on the facility's list and onto the day.
+    run(async () => {
+      const name = pick.isNew ? await onAddNew(pick.name) : pick.name
+      await onSave({ exercise: name, vol: v }, scope, pick.isNew)
+    })
   }
 
   return (
@@ -227,7 +261,14 @@ function RowEditor({ mode = 'edit', row, below, level, custom, onAddNew, onCance
       <div className="pe-fields">
         <label className="field">
           <span className="lab">Exercise</span>
-          <ExercisePicker value={exercise} onChange={setExercise} names={PICKER_NAMES[row.kind]} custom={custom} onAddNew={onAddNew} />
+          <ExercisePicker
+            value={exercise}
+            onChange={(name, confirmed) => { setExercise(name); setConfirmedNew(!!confirmed); setError('') }}
+            names={PICKER_NAMES[row.kind]}
+            custom={custom}
+            allowNew={!!onAddNew}
+            confirmed={confirmedNew}
+          />
         </label>
         <label className="field pe-vol">
           <span className="lab">{amount ? 'Amount' : 'Sets × reps'}</span>
@@ -236,7 +277,7 @@ function RowEditor({ mode = 'edit', row, below, level, custom, onAddNew, onCance
       </div>
       <p className="sub pe-note">
         {adding ? (
-          <>Added at the end of this block{level ? ' for this athlete only' : ''}, and to Floor Log{amount ? amount.floor : ''} — days not logged yet pick it up. Not in the list? Type it and tap “+ Add … as a new exercise”.</>
+          <>Added at the end of this block{level ? ' for this athlete only' : ''}, and to Floor Log{amount ? amount.floor : ''} — days not logged yet pick it up. Not in the list? Type its name — it's saved to your list when you add it.</>
         ) : warmup ? (
           <>Plan: {below.ex} · {below.vol}. “Every week after” puts this in the {row.original} warm-up slot every week (the plan rotates this movement weekly).</>
         ) : (
