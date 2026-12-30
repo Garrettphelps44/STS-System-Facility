@@ -199,7 +199,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
 
   return (
     <div>
-      <div className="panel" style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
+      <div className="panel" style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
         <span className="sub">
           System <b style={{ color: 'var(--white)' }}>{sys.name}</b>
         </span>
@@ -255,7 +255,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
         )}
       </div>
 
-      <div className="panel" style={{ display: 'flex', flexWrap: 'wrap', gap: 24 }}>
+      <div className="panel" style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
         <label className="field" style={{ flex: 1, minWidth: 'min(320px, 100%)', marginBottom: 0 }}>
           <span className="lab">Program</span>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -271,7 +271,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
               ＋ New
             </button>
             {draft.id && (
-              <button className="btn ghost" type="button" onClick={onDelete}>
+              <button className="btn ghost" type="button" onClick={() => onDelete(draft.id)}>
                 Delete
               </button>
             )}
@@ -309,7 +309,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
         </p>
       )}
 
-      <div className="sub" style={{ display: 'flex', gap: 16, margin: '0 0 12px' }}>
+      <div className="sub" style={{ display: 'flex', gap: 12, margin: '0 0 4px' }}>
         <span style={{ color: '#3b82f6', fontWeight: 700 }}>● Lifting</span>
         <span style={{ color: '#f59e0b', fontWeight: 700 }}>● Speed/Agility</span>
         <span style={{ color: '#a855f7', fontWeight: 700 }}>● Both</span>

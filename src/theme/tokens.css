@@ -415,11 +415,11 @@ th {
    default spacing. Absolutely-positioned dropdown panels set their own
    padding inline, so they're unaffected. */
 .floor-compact .panel {
-  padding: 8px 10px;
-  margin-bottom: 8px;
+  padding: 5px 8px;
+  margin-bottom: 4px;
 }
 .floor-compact .sub {
-  margin-bottom: 10px;
+  margin-bottom: 4px;
 }
 .floor-compact .eyebrow {
   margin-bottom: 2px;
@@ -429,10 +429,10 @@ th {
 }
 .floor-compact input:not([type='checkbox']):not([type='radio']),
 .floor-compact select {
-  padding: 7px 10px;
+  padding: 4px 8px;
 }
 .floor-compact .btn {
-  padding: 7px 12px;
+  padding: 5px 10px;
 }
 .floor-compact th,
 .floor-compact td {
@@ -441,6 +441,28 @@ th {
 .floor-compact td .btn {
   white-space: nowrap;
 }
+
+/* Build Program density — same idea as Floor Log: tighter boxes and inputs,
+   including the program day popup. Scoped to .bp-compact (its root). */
+.bp-compact .panel { padding: 10px 12px; margin-bottom: 6px; }
+.bp-compact .sub { margin-bottom: 8px; }
+.bp-compact .eyebrow { margin-bottom: 2px; }
+.bp-compact label.field { margin-bottom: 8px; }
+.bp-compact .field > .lab { margin-bottom: 3px; }
+.bp-compact input:not([type='checkbox']):not([type='radio']),
+.bp-compact select { padding: 6px 10px; }
+.bp-compact .btn { padding: 7px 12px; }
+.bp-compact .modal-panel { padding: 12px 14px; }
+.bp-compact .pe-table td { padding: 3px 6px; }
+.bp-compact .bp-programs { gap: 6px; }
+.bp-compact .bp-program-head { padding: 6px 10px; gap: 0; }
+.bp-compact .bp-program-head .sub { margin: 0; }
+.bp-compact .bp-program-actions { gap: 6px; padding: 0 10px 8px; }
+.bp-compact .bp-head .eyebrow { margin: 0; }
+.bp-compact .bp-answer { margin: 0; }
+.bp-compact .bp-body,
+.bp-compact .bp-next { margin-top: 6px; }
+.bp-compact .cal-table .btn { padding: 3px 1px; }
 
 /* Floor Log athlete bar — Program · Player · + Player · From Attendance ·
    Date on one line on a tablet/desktop; on a phone it wraps to two rows
@@ -503,6 +525,8 @@ th {
 .floor-compact #floor-psc { text-align: center; }
 
 @media (max-width: 700px) {
+  .bp-compact .panel { padding: 8px; }
+  .bp-compact .cal-table .btn { padding: 4px 6px; }
   /* Phone: row 1 = Program · Player · +, row 2 = Attendance · Date. */
   .floor-compact .floor-bar { flex-wrap: wrap; gap: 8px; }
   .floor-compact .floor-bar .fb-program,
@@ -510,7 +534,7 @@ th {
   .floor-compact .floor-bar .fb-add { padding-left: 14px; padding-right: 14px; }
   .floor-compact .floor-bar .fb-add-word { display: none; }
   .floor-compact .floor-bar .fb-team { flex: 1 1 40%; }
-  .floor-compact .panel { padding: 7px 8px; }
+  .floor-compact .panel { padding: 4px 6px; }
 
   /* Phone: "Next" instead of "Next Set" so the number boxes get the room. */
   .floor-compact .set-table .next-word { display: none; }
@@ -888,6 +912,63 @@ th {
 .pe-sticky { position: sticky; bottom: 8px; z-index: 20; margin: 12px 0 0; padding: 10px 14px; background: var(--panel); border: 1px solid var(--green); border-radius: var(--radius); }
 .pe-unsaved { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-color: var(--gold); }
 .pe-unsaved span { margin-right: auto; font-size: 13px; }
+
+/* Build Program: one question open at a time, built programs on top. */
+.bp-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 0; background: none; border: 0; color: var(--white); font: inherit; text-align: left; cursor: pointer; }
+.bp-title { display: flex; flex-direction: column; }
+.bp-title .eyebrow { margin: 0; }
+.bp-name { font-size: 17px; font-weight: 800; }
+.bp-answer { flex: 1; min-width: 0; margin: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-sign { margin-left: auto; font-size: 20px; font-weight: 800; color: var(--green); }
+.bp-answer + .bp-sign { margin-left: 0; }
+.bp-body { margin-top: 12px; }
+.bp-next { margin-top: 12px; }
+.bp-programs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; align-items: start; }
+.bp-program { border: 1px solid var(--line); border-radius: var(--radius); }
+.bp-program-on { border-color: var(--green); }
+.bp-program-head { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 10px 12px; background: none; border: 0; color: var(--white); font: inherit; text-align: left; cursor: pointer; }
+.bp-program-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 12px; }
+.bp-delete { margin-left: auto; }
+.bp-program .att-confirm { margin: 0 12px 12px; }
+
+/* Floor Log exercise cards — the same card in every block. */
+.ex-line { display: flex; align-items: center; gap: 8px; }
+.ex-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 30px; line-height: 1.25; background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ex-chevron { flex: 0 0 auto; width: 14px; text-align: center; font-size: 18px; font-weight: 800; color: var(--muted); }
+.ex-text { min-width: 0; }
+.ex-plan { display: block; margin: 0; font-size: 12px; }
+.ex-line + .ex-top { margin-top: 4px; }
+.ex-top { display: flex; gap: 6px; align-items: center; }
+.ex-search { position: relative; flex: 1; min-width: 0; }
+.ex-search > input { width: 100%; }
+.floor-compact .ex-sub { margin: 1px 0; font-size: 12.5px; }
+.ex-sub b { color: var(--white); }
+.ex-set { display: grid; grid-template-columns: 14px minmax(0, 1fr) 34px; gap: 4px; align-items: center; margin-top: 3px; text-align: center; }
+.ex-head { font-size: 11px; font-weight: 800; text-transform: uppercase; color: var(--muted); }
+.ex-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px 4px; align-items: center; }
+.ex-fields-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.floor-compact .ex-set input,
+.floor-compact .ex-set select { width: 100%; min-width: 0; text-align: center; padding-left: 2px; padding-right: 2px; }
+.ex-dist { display: flex; gap: 2px; min-width: 0; }
+.floor-compact .ex-set .ex-dist select { flex: 0 0 46px; width: 46px; }
+.ex-check { min-width: 34px; height: 30px; border: 1.5px solid var(--border-visible); border-radius: 8px; background: none; color: var(--muted); font: inherit; font-weight: 800; cursor: pointer; }
+.ex-check[aria-pressed='true'] { background: var(--green); border-color: var(--green); color: var(--bg); }
+.ex-done { flex: 0 0 auto; width: 84px; }
+.ex-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.floor-compact .ex-foot .btn { padding: 3px 10px; font-size: 11.5px; }
+.floor-compact .ex-foot .sub { margin: 0 0 0 auto; font-size: 12.5px; }
+.ex-foot .sub b { color: var(--white); }
+.fl-add { margin-bottom: 6px; }
+.fl-blocks { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.fl-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.fl-save { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.fl-save-error { color: var(--gold); font-weight: 800; }
+@media (max-width: 560px) {
+  /* Two rows: reps, time, weight — then a double-width distance, tempo. */
+  .ex-fields-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ex-fields-5 > .ex-f-distance { order: 1; grid-column: span 2; }
+  .ex-fields-5 > .ex-f-tempo { order: 2; }
+}
 
 /* Floor Log's numbered sections (Data, Warm-Up, Lift, Speed/Agility, Finisher). */
 .fl-head { display: flex; align-items: center; gap: 10px; width: 100%; }

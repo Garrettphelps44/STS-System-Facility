@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './floorLogApi'
-import * as assessmentApi from '../assessment/assessmentApi'
-import { programDays, resolveDaySession, isSectionIndex, isChangedRow, markChanged, SECTION_BASE } from './floorEngine'
-import { Section, SectionRows } from './SectionList'
+import { programDays, resolveDaySession, isSectionIndex, isChangedRow, markChanged } from './floorEngine'
+import { Section } from './SectionList'
+import { ExerciseCard } from './ExerciseCard'
+import { BLOCKS, blockOf } from './blocks'
+import { createSaver } from './saver'
 import { DataSection } from './DataSection'
 import { planAutoFill, priorWeekWeights } from './progression'
 import { computeDayPSC } from './dayPsc'
-import { EXDB, EXNAMES, wkValue } from '../build-program/engine/workload'
-import { mergeExerciseNames } from '../build-program/exercisesApi'
+import { wkValue } from '../build-program/engine/workload'
+import { exDisplay } from '../build-program/engine/edits'
 
 function groupLogs(rows) {
   const map = new Map()
@@ -31,6 +33,26 @@ function groupLogs(rows) {
 // between athletes finds each one as they left it. All start closed.
 const openMemory = new Map()
 
+// One save queue per session, kept while the app is open: a change that
+// failed to save survives switching athletes and is retried.
+const savers = new Map()
+function saverFor(sessionId) {
+  if (!savers.has(sessionId)) {
+    savers.set(sessionId, createSaver((id, patch) => (id === 'session' ? api.updateSession(sessionId, patch) : api.updateSet(id, patch))))
+  }
+  return savers.get(sessionId)
+}
+
+const todayISO = () => {
+  const t = new Date()
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
+}
+
+// What a set holds, for checking the database against the screen.
+const SET_FIELDS = ['weight', 'reps', 'tempo', 'time_sec', 'distance', 'distance_unit', 'value']
+const sameValue = (a, b) => (a ?? null) === (b ?? null) || (a != null && b != null && Number(a) === Number(b))
+const sameSet = (a, b) => !!a.logged_at === !!b.logged_at && SET_FIELDS.every((f) => sameValue(a[f], b[f]))
+
 // coach=false: an athlete logging themselves — they fill in sets, pick the
 // training day and exercises, but the PSC/ASC targets are the coach's
 // (read-only here) and cancelling the whole session stays coach-only.
@@ -44,8 +66,12 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   const [ascOverride, setAscOverride] = useState(null)
   const [ctx, setCtx] = useState(null) // { offday, week, wd, code }
   const [slots, setSlots] = useState([])
-  const [search, setSearch] = useState(null) // { exerciseIndex, query } — one open dropdown at a time
   const [finishing, setFinishing] = useState(false)
+  const [asking, setAsking] = useState(false) // Done is asking about unticked sets
+  const [queue, setQueue] = useState({ state: 'saved', error: '' })
+  const [busy, setBusy] = useState(0) // adds, swaps and removes in progress
+  const editedIds = useRef(new Set()) // sets changed on this screen
+  const weightBefore = useRef(new Map()) // set id -> weight before it was typed over
   const [touched, setTouched] = useState(false) // a person has changed this day
   const openKey = athlete.id + '|' + date
   const [open, setOpen] = useState(() => openMemory.get(openKey) || {})
@@ -66,6 +92,9 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
       // athlete (sess.day_index), else whatever the program has on this date.
       const sess = await api.ensureSession(facilityId, athlete.id, date)
       const scheduled = resolveDaySession(program, date, sess.day_index, edits, athlete.id)
+      const saver = saverFor(sess.id)
+      saver.listen((state, message) => setQueue({ state, error: message }))
+      await saver.flush()
       let rows = await api.fetchLogs(sess.id)
 
       // First open: a program day gets its program exercises; a day with
@@ -79,12 +108,14 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
         } else if (scheduled.offday) {
           rows = await api.seedBlankExercises(facilityId, sess.id, athlete.id)
         }
-      } else if (
-        rows.length && !scheduled.offday && scheduled.sections.length
-        && !rows.some((r) => isSectionIndex(r.exercise_index))
-        && !rows.every((r) => r.prescribed == null)
-      ) {
-        rows = await api.addSectionRows(facilityId, sess.id, athlete.id, scheduled.sections, rows)
+      } else if (rows.length && !scheduled.offday && !sess.edited_at && !rows.every((r) => r.prescribed == null)) {
+        if (scheduled.sections.length && !rows.some((r) => isSectionIndex(r.exercise_index))) {
+          rows = await api.addSectionRows(facilityId, sess.id, athlete.id, scheduled.sections, rows)
+        }
+        // Today on: past days stay as they were.
+        if (date >= todayISO() && !rows.some((r) => r.logged_at || isChangedRow(r))) {
+          rows = await api.topUpSets(facilityId, sess.id, athlete.id, programRows, rows)
+        }
       }
 
       // An "own session" is one where every exercise was added by hand —
@@ -117,8 +148,6 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
             await api.updateSession(sess.id, { projected: psc })
 
             if (rows.length) {
-              const ft = athlete.height_feet
-              const inch = athlete.height_inches
               const week = day.week || 1
 
               // Real entered data always wins, whenever it exists — the
@@ -134,10 +163,10 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
                 : {}
 
               const liftRows = rows.filter((r) => !isSectionIndex(r.exercise_index))
-              const updates = planAutoFill({ rows: liftRows, assessedWeights: assessment.weights, priorWeights, ft, inch })
+              const updates = planAutoFill({ rows: liftRows, assessedWeights: assessment.weights, priorWeights })
 
               if (updates.length) {
-                await Promise.all(updates.map((u) => api.updateSet(u.id, { weight: u.weight, value: u.value })))
+                await Promise.all(updates.map((u) => api.updateSet(u.id, { weight: u.weight })))
                 rows = await api.fetchLogs(sess.id)
               }
             }
@@ -151,14 +180,15 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
       setProjected(projectedValue ?? '')
       setAscOverride(sess.asc_override)
       setCtx(day)
-      setSlots(groupLogs(rows))
+      // Anything still waiting to save shows over what the database has.
+      setSlots(groupLogs(rows.map((r) => ({ ...r, ...saver.pendingFor(r.id) }))))
       setTouched(!!sess.edited_at)
     } catch (err) {
       setError(err.message)
     } finally {
       setLoading(false)
     }
-  }, [facilityId, athlete.id, athlete.height_feet, athlete.height_inches, program, edits, date])
+  }, [facilityId, athlete.id, athlete.height_feet, program, edits, date])
 
   useEffect(() => { loadSession() }, [loadSession])
 
@@ -182,117 +212,151 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
     return () => { live = false }
   }, [active, sessionId, facilityId, athlete.id, date])
 
+  // Only lifts count toward ASC.
   const total = useMemo(() => {
     let t = 0
-    slots.forEach((s) => s.sets.forEach((set) => { if (set.value != null) t += Number(set.value) }))
+    slots.forEach((s) => {
+      if (isSectionIndex(s.exercise_index)) return
+      s.sets.forEach((set) => { if (set.value != null) t += Number(set.value) })
+    })
     return Math.round(t * 100) / 100
   }, [slots])
   const ascDisp = ascOverride != null ? Number(ascOverride) : total
   const projectedNum = projected === '' || projected == null ? null : Number(projected)
   const over = projectedNum != null && !isNaN(projectedNum) && ascDisp > projectedNum
 
-  // Lift exercises get set boxes; warm-up and speed rows are one line each.
-  const liftSlots = slots.filter((s) => !isSectionIndex(s.exercise_index))
-  const sectionRows = slots
-    .filter((s) => isSectionIndex(s.exercise_index))
-    .map((s) => ({ ...s, id: s.sets[0].id }))
-  const warmupRows = sectionRows.filter((r) => r.exercise_index < SECTION_BASE.cond)
-  const speedRows = sectionRows.filter((r) => r.exercise_index >= SECTION_BASE.cond && r.exercise_index < SECTION_BASE.finisher)
-  const finisherRows = sectionRows.filter((r) => r.exercise_index >= SECTION_BASE.finisher)
+  const slotsIn = (block) => slots.filter((s) => blockOf(s.exercise_index) === block)
   // Suggestions from the program, shown under the finisher exercises.
   const ideas = ctx && !ctx.custom && !ctx.offday ? ctx.finisher || [] : []
-  const hasFinisher = finisherRows.length > 0 || ideas.length > 0
   // Numbered in order, skipping any the day doesn't have. Data is always 1.
-  const order = [warmupRows.length && 'warmup', liftSlots.length && 'lift', speedRows.length && 'speed', hasFinisher && 'finisher'].filter(Boolean)
-  const numberOf = (name) => order.indexOf(name) + 2
+  const shown = BLOCKS.filter((b) => slotsIn(b).length || (b.key === 'finisher' && ideas.length))
+  const missing = BLOCKS.filter((b) => !shown.includes(b))
   const countOf = (n) => `${n} exercise${n === 1 ? '' : 's'}`
+  const anyLogged = (slot) => slot.sets.filter((set) => set.logged_at).length
   // Anything entered that replacing this session's exercises would clear.
-  const hasEntries = touched || sectionRows.some(isChangedRow) || slots.some((s) => s.sets.length > 1 || s.sets.some((set) => set.logged_at))
+  const hasEntries = touched || slots.some((s) => isChangedRow(s) || anyLogged(s))
+  const unticked = slots.filter((s) => s.exercise).flatMap((slot) => slot.sets.filter((set) => !set.logged_at).map((set) => ({ slot, set })))
+  const status = busy ? 'saving' : queue.state
 
-  async function handleChangeRow(row, next) {
-    await api.updateSectionRow(row.id, { ...next, purpose: markChanged(row.purpose) })
-    await refresh()
-  }
-
-  async function refresh() {
-    const rows = await api.fetchLogs(sessionId)
-    setSlots(groupLogs(rows))
-  }
-
-  function patchLocalSet(setId, patch) {
+  // Every set change goes through here: on screen at once, then saved.
+  function patchSet(setId, patch) {
+    editedIds.current.add(setId)
     setSlots((cur) => cur.map((s) => ({ ...s, sets: s.sets.map((set) => (set.id === setId ? { ...set, ...patch } : set)) })))
+    saverFor(sessionId).push(setId, patch)
   }
 
-  function handleFieldEdit(setRow, field, raw) {
-    const value = field === 'tempo' ? (raw.trim() || null) : (raw === '' ? null : +raw)
-    const patch = { [field]: value, logged_at: api.now() }
-    patchLocalSet(setRow.id, patch)
-    api.updateSet(setRow.id, patch).catch((err) => setError(err.message))
+  // A lift's score, only for a logged set. Other blocks never write one.
+  function valueOf(slot, set, name = slot.exercise) {
+    if (isSectionIndex(slot.exercise_index) || !name || !set.logged_at) return null
+    return wkValue(name, athlete.height_feet, athlete.height_inches, set.set_index + 1, set.weight, set.reps, set.tempo)
   }
 
-  async function handleNextSet(slot, setRow) {
-    // The search only opens on an empty box. An exercise with no workload
-    // value logs like any other — its value just stays empty.
-    if (!slot.exercise) {
-      setSearch({ exerciseIndex: slot.exercise_index, query: '' })
-      return
-    }
-    const value = wkValue(slot.exercise, athlete.height_feet, athlete.height_inches, setRow.set_index + 1, setRow.weight, setRow.reps, setRow.tempo)
+  const logPatch = (slot, set) => {
+    const logged = { ...set, logged_at: api.now() }
+    return { logged_at: logged.logged_at, value: valueOf(slot, logged) }
+  }
+
+  // Marks the day as theirs, so a later program change can't replace it.
+  function protectDay() {
+    if (touched) return
+    saverFor(sessionId).push('session', { edited_at: api.now() })
+    setTouched(true)
+  }
+
+  // Typing only saves. A set counts once it's ticked (or "Yes" at Done).
+  function handleField(slot, set, field, raw) {
+    const value = field === 'tempo' || field === 'distance_unit' ? (raw.trim() || null) : (raw === '' ? null : +raw)
+    if (field === 'weight' && !weightBefore.current.has(set.id)) weightBefore.current.set(set.id, set.weight ?? null)
+    patchSet(set.id, {
+      [field]: value,
+      ...(field === 'distance' ? { distance_unit: set.distance_unit || 'yd' } : {}),
+      value: valueOf(slot, { ...set, [field]: value }),
+    })
+    protectDay()
+  }
+
+  // Taking a tick off keeps the numbers.
+  function unlog(sets) {
+    sets.forEach((set) => patchSet(set.id, { logged_at: null, value: null }))
+    protectDay()
+  }
+
+  function handleToggleSet(slot, set) {
+    if (set.logged_at) return unlog([set])
+    patchSet(set.id, logPatch(slot, set))
+    if (set.weight == null) return
+    // The weight carries down to the sets still waiting: empty boxes, and
+    // ones still showing the number this set had before it was changed.
+    const before = weightBefore.current.get(set.id)
+    slot.sets.slice(slot.sets.indexOf(set) + 1).forEach((next) => {
+      if (next.logged_at || next.weight === set.weight) return
+      if (next.weight == null || (before != null && Number(next.weight) === Number(before))) patchSet(next.id, { weight: set.weight })
+    })
+  }
+
+  function handleToggleAll(slot) {
+    const open = slot.sets.filter((set) => !set.logged_at)
+    if (!open.length) return unlog(slot.sets)
+    open.forEach((set) => patchSet(set.id, logPatch(slot, set)))
+  }
+
+  // Adds, swaps and removes: finish any typing first, then re-read the rows.
+  async function change(work) {
+    setError('')
+    setBusy((n) => n + 1)
     try {
-      await api.updateSet(setRow.id, { value, logged_at: api.now() })
-      const isLast = setRow.set_index === slot.sets[slot.sets.length - 1].set_index
-      if (isLast) {
-        await api.addSet(facilityId, sessionId, athlete.id, slot, setRow.set_index + 1, {
-          weight: setRow.weight, reps: setRow.reps, tempo: setRow.tempo,
-        })
-      }
-      await refresh()
-    } catch (err) {
-      setError(err.message)
-    }
-  }
-
-  async function handlePickExercise(slot, name) {
-    setSearch(null)
-    try {
-      await api.setSlotExercise(sessionId, slot.exercise_index, name)
+      const saver = saverFor(sessionId)
+      if (!(await saver.flush())) throw new Error('Your last change has not saved yet — check your connection, then try again.')
+      await work()
+      const rows = await api.fetchLogs(sessionId)
+      setSlots(groupLogs(rows.map((r) => ({ ...r, ...saver.pendingFor(r.id) }))))
       setTouched(true)
-      await refresh()
     } catch (err) {
       setError(err.message)
+    } finally {
+      setBusy((n) => n - 1)
     }
   }
 
-  async function handleAddNew(slot, name) {
-    setSearch(null)
-    try {
-      const saved = await onAddNewExercise(name)
-      await handlePickExercise(slot, saved)
-    } catch (err) {
-      setError(err.message)
-    }
+  // `isNew`: a coach's new name, which goes on the facility's list first.
+  function handlePick(slot, typed, isNew = false) {
+    if (typed.toLowerCase() === String(slot.exercise).toLowerCase()) return
+    const logged = anyLogged(slot)
+    if (logged && !window.confirm(`Change to ${exDisplay(typed)}? The ${logged} logged set${logged === 1 ? '' : 's'} will be kept under the new name.`)) return
+    return change(async () => {
+      const name = isNew ? await onAddNewExercise(typed) : typed
+      await api.setSlotExercise(sessionId, slot.exercise_index, { exercise: name, ...(slot.prescribed ? { purpose: markChanged(slot.purpose) } : {}) })
+      if (isSectionIndex(slot.exercise_index)) return
+      // Logged sets are re-scored for the new name. Read fresh, so nothing
+      // ticked a moment ago is missed.
+      const sets = (await api.fetchLogs(sessionId)).filter((r) => r.exercise_index === slot.exercise_index)
+      await Promise.all(sets.map((set) => api.updateSet(set.id, { value: valueOf(slot, set, name) })))
+    })
   }
 
-  async function handleRemoveExercise(slot) {
-    try {
-      await api.removeExerciseSlot(sessionId, slot.exercise_index)
-      setTouched(true)
-      await refresh()
-    } catch (err) {
-      setError(err.message)
-    }
+  function handleRemove(slot) {
+    const logged = anyLogged(slot)
+    if (logged && !window.confirm(`Remove ${exDisplay(slot.exercise) || 'this exercise'}? Its ${logged} logged set${logged === 1 ? '' : 's'} will be deleted.`)) return
+    return change(() => api.removeExerciseSlot(sessionId, slot.exercise_index))
   }
 
-  async function handleAddExercise() {
-    const nextIndex = liftSlots.length ? Math.max(...liftSlots.map((s) => s.exercise_index)) + 1 : 0
-    try {
-      await api.addExerciseSlot(facilityId, sessionId, athlete.id, nextIndex)
-      setTouched(true)
-      await refresh()
-      setSection('lift', true)
-    } catch (err) {
-      setError(err.message)
-    }
+  function handleAddSet(slot) {
+    const last = slot.sets[slot.sets.length - 1]
+    return change(() => api.addSet(facilityId, sessionId, athlete.id, slot, last.set_index + 1, last))
+  }
+
+  function handleRemoveSet(slot) {
+    const last = slot.sets[slot.sets.length - 1]
+    if (last.logged_at && !window.confirm(`Remove set ${slot.sets.length}? It has been logged.`)) return
+    return change(() => api.removeSet(sessionId, last.id))
+  }
+
+  function handleAddExercise(block) {
+    const mine = slotsIn(block)
+    const index = mine.length ? Math.max(...mine.map((s) => s.exercise_index)) + 1 : block.base
+    setSection(block.key, true)
+    setSection('x' + index, true)
+    return change(() => api.addExerciseSlot(facilityId, sessionId, athlete.id, index))
   }
 
   function handleAscClick() {
@@ -302,7 +366,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
     const next = v.trim() === '' ? null : (isNaN(+v) ? ascOverride : +v)
     setAscOverride(next)
     setTouched(true)
-    api.updateSession(sessionId, { asc_override: next, edited_at: api.now() }).catch((err) => setError(err.message))
+    saverFor(sessionId).push('session', { asc_override: next, edited_at: api.now() })
   }
 
   // ↻: re-calculate this day's PSC from the athlete's current Assessment
@@ -332,40 +396,55 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   function handleProjectedChange(raw) {
     setProjected(raw)
     setTouched(true)
-    api.updateSession(sessionId, { projected: raw === '' ? null : +raw, edited_at: api.now() }).catch((err) => setError(err.message))
+    saverFor(sessionId).push('session', { projected: raw === '' ? null : +raw, edited_at: api.now() })
   }
 
   // Done: make sure what's on screen is what's saved, then hand off so the
-  // athlete is cleared from view. Every keystroke already saves, but those
-  // writes aren't awaited — so this re-writes every set's weight/reps/tempo
-  // (and the PSC), reads the session back, and only reports done if the
-  // database matches the screen exactly. Any mismatch or error keeps the
-  // athlete on screen with the error shown, so nothing is lost silently.
-  async function handleDone() {
+  // athlete is cleared from view. Sets nobody ticked are asked about first.
+  // Every change already saves as it's typed; this sends anything still
+  // waiting, reads the whole session back, and only reports done if every
+  // block in the database matches the screen.
+  function handleDone() {
+    if (unticked.length) return setAsking(true)
+    finish([])
+  }
+
+  async function finish(toLog) {
+    setAsking(false)
     setFinishing(true)
     setError('')
     try {
-      const sets = liftSlots.flatMap((s) => s.sets)
-      await Promise.all([
-        ...sets.map((set) => api.updateSet(set.id, { weight: set.weight ?? null, reps: set.reps ?? null, tempo: set.tempo ?? null })),
-        // Done also marks the day as theirs, so a later program change
-        // can't replace it.
-        api.updateSession(sessionId, { projected: projected === '' || projected == null ? null : +projected, edited_at: api.now() }),
-      ])
+      const saver = saverFor(sessionId)
+      const logged = new Map(toLog.map(({ slot, set }) => [set.id, logPatch(slot, set)]))
+      logged.forEach((patch, id) => patchSet(id, patch))
+      // Done also marks the day as theirs, so a later program change
+      // can't replace it.
+      saver.push('session', { projected: projected === '' || projected == null ? null : +projected, edited_at: api.now() })
+      if (!(await saver.flush())) throw new Error('Some changes did not save — check your connection and tap Done again.')
       const saved = await api.fetchLogs(sessionId)
       const byId = new Map(saved.map((r) => [r.id, r]))
-      const same = (a, b) => (a ?? null) === (b ?? null) || Number(a) === Number(b)
-      const mismatch = sets.find((set) => {
-        const r = byId.get(set.id)
-        return !r || !same(r.weight, set.weight) || !same(r.reps, set.reps) || (r.tempo ?? null) !== (set.tempo ?? null)
-      })
-      if (mismatch) throw new Error('Some sets did not save — check your connection and tap Done again.')
+      const screen = slots.flatMap((s) => s.sets).map((set) => ({ ...set, ...logged.get(set.id) }))
+      const wrong = screen.filter((set) => !byId.has(set.id) || !sameSet(byId.get(set.id), set))
+      if (wrong.length || saved.length !== screen.length) {
+        // Send this screen's own changes again; show anything changed elsewhere.
+        const mine = new Map(wrong.filter((set) => editedIds.current.has(set.id) && byId.has(set.id)).map((set) => [set.id, set]))
+        mine.forEach((set, id) => saver.push(id, { ...Object.fromEntries(SET_FIELDS.map((f) => [f, set[f] ?? null])), logged_at: set.logged_at ?? null }))
+        setSlots(groupLogs(saved.map((r) => mine.get(r.id) || r)))
+        throw new Error('The saved session did not match the screen — check the numbers and tap Done again.')
+      }
       setTouched(true)
       onDone?.()
     } catch (err) {
       setError(err.message)
       setFinishing(false)
     }
+  }
+
+  // Before the session's rows are replaced: let writes in progress finish and
+  // drop anything still waiting for rows that are about to go.
+  async function dropQueue() {
+    await saverFor(sessionId).flush()
+    saverFor(sessionId).clear()
   }
 
   // Put this athlete on a different program day for this session. The
@@ -376,6 +455,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
     if (!ctx.custom && index === ctx.dayIndex) return
     if (hasEntries && !window.confirm(`Switch ${athlete.name} to Day ${index + 1}? This replaces this session's exercises and clears what's been logged or changed in it.`)) return
     try {
+      await dropQueue()
       await api.switchSessionDay(sessionId, index)
       await loadSession()
     } catch (err) {
@@ -389,6 +469,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
     if (ctx.custom) return
     if (hasEntries && !window.confirm(`Start ${athlete.name}'s own session? This replaces this session's exercises with ${api.BLANK_EXERCISE_COUNT} blank ones and clears what's been logged or changed in it.`)) return
     try {
+      await dropQueue()
       await api.startOwnSession(facilityId, sessionId, athlete.id)
       await loadSession()
       setSection('lift', true)
@@ -400,12 +481,28 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   async function handleCancel() {
     if (!window.confirm(`Cancel this session? Clears logged sets for ${athlete.name} on ${date} and reloads the program.`)) return
     try {
+      await dropQueue()
       await api.deleteSession(sessionId)
       await loadSession()
     } catch (err) {
       setError(err.message)
     }
   }
+
+  // Leaving the page with something unsaved asks first.
+  useEffect(() => {
+    if (status === 'saved') return
+    const warn = (e) => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [status])
+
+  const saveStatus = (
+    <span className={`fl-save fl-save-${status}`} role="status">
+      {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : 'Not saved'}
+      {status === 'error' && <button className="btn ghost" type="button" onClick={() => saverFor(sessionId).flush()}>Retry</button>}
+    </span>
+  )
 
   if (loading) return <p className="sub">Loading session…</p>
   if (!ctx) return <p className="error-text" role="alert">{error || 'Could not load this session.'}</p>
@@ -427,6 +524,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
             >
               {ascDisp.toFixed(2)}
             </b>
+            <div>{saveStatus}</div>
           </div>
           {!coach ? (
             <div>
@@ -504,8 +602,8 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
         )}
       </div>
 
-      {ctx.custom && <p className="sub">Own session — open <b>Lift</b> and search a movement in each box (add more with <b>+ Next Exercise</b>). Pick a training day above to load the program instead.</p>}
-      {ctx.offday && !ctx.custom && <p className="sub">Not a program training day — pick a training day above to load its exercises, or add movements with <b>+ Next Exercise</b>.</p>}
+      {ctx.custom && <p className="sub">Own session — open <b>Lift</b> and search a movement in each box (add more with <b>+ Add exercise</b>). Pick a training day above to load the program instead.</p>}
+      {ctx.offday && !ctx.custom && <p className="sub">Not a program training day — pick a training day above to load its exercises, or add your own below.</p>}
       {athlete.height_feet == null && (
         <p className="sub">
           {coach
@@ -516,109 +614,54 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
 
       <DataSection number={1} facilityId={facilityId} athlete={athlete} date={date} coach={coach} active={active} />
 
-      {warmupRows.length > 0 && (
-        <Section number={numberOf('warmup')} title="Warm-Up" note={countOf(warmupRows.length)} open={!!open.warmup} onToggle={() => setSection('warmup')}>
-          <SectionRows draftKey={openKey} rows={warmupRows} custom={customExercises} onAddNew={onAddNewExercise} onSave={handleChangeRow} />
-        </Section>
+      {shown.map((block, i) => {
+        const mine = slotsIn(block)
+        return (
+          <Section key={block.key} number={i + 2} title={block.title} note={mine.length ? countOf(mine.length) : undefined} open={!!open[block.key]} onToggle={() => setSection(block.key)}>
+            {mine.map((slot) => (
+              <ExerciseCard
+                key={slot.exercise_index}
+                slot={slot}
+                block={block}
+                custom={customExercises}
+                open={!!open['x' + slot.exercise_index]}
+                onToggleOpen={() => setSection('x' + slot.exercise_index)}
+                onPick={(name) => handlePick(slot, name)}
+                onAddNew={onAddNewExercise ? (name) => handlePick(slot, name, true) : null}
+                onRemove={() => handleRemove(slot)}
+                onAddSet={() => handleAddSet(slot)}
+                onRemoveSet={() => handleRemoveSet(slot)}
+                onField={(set, field, raw) => handleField(slot, set, field, raw)}
+                onToggleSet={(set) => handleToggleSet(slot, set)}
+                onToggleAll={() => handleToggleAll(slot)}
+              />
+            ))}
+            {block.key === 'finisher' && ideas.length > 0 && <p className="sub">Ideas: {ideas.join(' · ')}</p>}
+            <button className="btn ghost fl-add" type="button" onClick={() => handleAddExercise(block)}>+ Add exercise</button>
+          </Section>
+        )
+      })}
+
+      {missing.length > 0 && (
+        <div className="fl-blocks">
+          {missing.map((block) => (
+            <button key={block.key} className="btn ghost" type="button" onClick={() => handleAddExercise(block)}>+ {block.title}</button>
+          ))}
+        </div>
       )}
 
-      {liftSlots.length > 0 && (
-        <Section number={numberOf('lift')} title="Lift" note={countOf(liftSlots.length)} open={!!open.lift} onToggle={() => setSection('lift')} bare>
-        {liftSlots.map((slot) => {
-          const hasCoeff = slot.exercise && EXDB[slot.exercise] != null
-          const isCustom = slot.exercise && !hasCoeff && customExercises.some((n) => n.toLowerCase() === slot.exercise.toLowerCase())
-          const disp = slot.exercise ? slot.exercise.charAt(0).toUpperCase() + slot.exercise.slice(1) : ''
-          const searching = search && search.exerciseIndex === slot.exercise_index
-          const q = searching ? search.query.trim() : ''
-          const allNames = customExercises.length ? mergeExerciseNames(EXNAMES, customExercises) : EXNAMES
-          const options = searching ? allNames.filter((n) => n.toLowerCase().includes(q.toLowerCase())).slice(0, 250) : []
-          const canAddNew = searching && onAddNewExercise && q && !allNames.some((n) => n.toLowerCase() === q.toLowerCase())
-          let sub = 0
-          slot.sets.forEach((s) => { if (s.value != null) sub += Number(s.value) })
-
-          return (
-            <div key={slot.exercise_index} className="panel">
-              <div style={{ position: 'relative', display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input
-                  style={{ flex: 1 }}
-                  placeholder="Search exercise..."
-                  autoComplete="off"
-                  value={searching ? search.query : disp}
-                  onFocus={() => setSearch({ exerciseIndex: slot.exercise_index, query: '' })}
-                  onChange={(e) => setSearch({ exerciseIndex: slot.exercise_index, query: e.target.value })}
-                  onBlur={() => setTimeout(() => setSearch((s) => (s && s.exerciseIndex === slot.exercise_index ? null : s)), 200)}
-                />
-                {searching && (
-                  <div className="panel" style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 10, padding: 8, maxHeight: 220, overflowY: 'auto' }}>
-                    {options.map((n) => (
-                      <div key={n} onMouseDown={(e) => { e.preventDefault(); handlePickExercise(slot, n) }} style={{ padding: '8px 6px', cursor: 'pointer' }}>
-                        {n.charAt(0).toUpperCase() + n.slice(1)}
-                      </div>
-                    ))}
-                    {canAddNew && (
-                      <div className="pe-option pe-add-new" onMouseDown={(e) => { e.preventDefault(); handleAddNew(slot, q) }}>
-                        + Add “{q}” as a new exercise
-                      </div>
-                    )}
-                  </div>
-                )}
-                <button className="btn ghost" type="button" onClick={() => handleRemoveExercise(slot)} title="Remove exercise" aria-label="Remove exercise">✕</button>
-              </div>
-              <p className="sub" style={{ margin: '4px 0' }}>
-                {slot.prescribed ? <>target: <b style={{ color: 'var(--white)' }}>{slot.target || ''}</b> · {slot.prescribed}</> : 'added exercise'}
-                {slot.exercise && !hasCoeff && <span className="sub"> · {isCustom ? 'your exercise — ' : ''}no workload value yet</span>}
-              </p>
-
-              <div style={{ overflowX: 'auto' }}>
-                <table className="set-table">
-                  <colgroup>
-                    <col className="c-set" /><col /><col /><col /><col className="c-val" /><col className="c-next" />
-                  </colgroup>
-                  <thead>
-                    <tr><th>#</th><th>Weight</th><th>Reps</th><th>Tempo</th><th>Value</th><th></th></tr>
-                  </thead>
-                  <tbody>
-                    {slot.sets.map((s) => (
-                      <tr key={s.id}>
-                        <td>{s.set_index + 1}</td>
-                        <td><input type="number" step="any" inputMode="decimal" placeholder="lbs" value={s.weight ?? ''} onChange={(e) => handleFieldEdit(s, 'weight', e.target.value)} /></td>
-                        <td><input type="number" step="any" inputMode="numeric" placeholder="reps" value={s.reps ?? ''} onChange={(e) => handleFieldEdit(s, 'reps', e.target.value)} /></td>
-                        <td><input type="text" inputMode="numeric" placeholder="tempo" value={s.tempo ?? ''} onChange={(e) => handleFieldEdit(s, 'tempo', e.target.value)} /></td>
-                        <td>{s.value != null ? Number(s.value).toFixed(2) : '—'}</td>
-                        <td><button className="btn" type="button" onClick={() => handleNextSet(slot, s)} aria-label="Next set">Next<span className="next-word"> Set</span></button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="sub" style={{ margin: '4px 0 0' }}>exercise workload: <b style={{ color: 'var(--white)' }}>{(Math.round(sub * 100) / 100).toFixed(2)}</b></p>
-            </div>
-          )
-        })}
-
-          <button className="btn ghost" type="button" onClick={handleAddExercise} style={{ marginBottom: 16 }}>+ Next Exercise</button>
-        </Section>
+      {asking && (
+        <div className="panel pe-unsaved" role="alertdialog" aria-label="Sets not ticked">
+          <b>{unticked.length} set{unticked.length === 1 ? '' : 's'} not ticked. Did {coach ? athlete.name : 'you'} do {unticked.length === 1 ? 'it' : 'them'}?</b>
+          <button className="btn primary" type="button" onClick={() => finish(unticked)}>Yes, count {unticked.length === 1 ? 'it' : 'them'}</button>
+          <button className="btn" type="button" onClick={() => finish([])}>No, leave out</button>
+          <button className="btn ghost" type="button" onClick={() => setAsking(false)}>Go back</button>
+        </div>
       )}
-
-      {speedRows.length > 0 && (
-        <Section number={numberOf('speed')} title="Speed/Agility" note={countOf(speedRows.length)} open={!!open.speed} onToggle={() => setSection('speed')}>
-          <SectionRows draftKey={openKey} rows={speedRows} custom={customExercises} onAddNew={onAddNewExercise} onSave={handleChangeRow} />
-        </Section>
-      )}
-
-      {hasFinisher && (
-        <Section number={numberOf('finisher')} title="Finisher" note={finisherRows.length ? countOf(finisherRows.length) : undefined} open={!!open.finisher} onToggle={() => setSection('finisher')}>
-          {finisherRows.length > 0 && <SectionRows draftKey={openKey} rows={finisherRows} custom={customExercises} onAddNew={onAddNewExercise} onSave={handleChangeRow} />}
-          {ideas.length > 0 && <p className="sub" style={{ margin: finisherRows.length ? '8px 0 0' : 0 }}>Ideas: {ideas.join(' · ')}</p>}
-        </Section>
-      )}
-
-      {liftSlots.length === 0 && (
-        <button className="btn ghost" type="button" onClick={handleAddExercise}>+ Add lift exercise</button>
-      )}
-      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-        <button className="btn primary" type="button" onClick={handleDone} disabled={finishing}>{finishing ? 'Saving…' : 'Done'}</button>
+      <div className="fl-actions">
+        <button className="btn primary" type="button" onClick={handleDone} disabled={finishing || asking}>{finishing ? 'Saving…' : 'Done'}</button>
         {coach && <button className="btn ghost" type="button" onClick={handleCancel}>Cancel</button>}
+        {saveStatus}
       </div>
     </div>
   )

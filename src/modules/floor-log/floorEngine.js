@@ -7,7 +7,7 @@ import { buildCalMap } from '../build-program/calendar'
 import { codeLetter, resolveSession } from '../build-program/engine/session'
 import { wkMatch } from '../build-program/engine/workload'
 import { applyEdits } from '../build-program/engine/edits'
-import { coreAmount, parseAmount, repsNumber } from '../build-program/engine/amount'
+import { coreAmount, measureOf, parseAmount, repsNumber } from '../build-program/engine/amount'
 
 // Floor Log's numbered sections. Lift rows keep exercise_index 0-99;
 // warm-up, coordination, speed and finisher rows have their own ranges, so
@@ -44,11 +44,15 @@ export function roundPlate(v, key) {
   return isBarbellMovement(key) ? Math.max(45, r) : r
 }
 
-// Ported from reference/reference:Index.html (planSets, ~line 3158) —
-// how many sets a prescribed exercise's target string implies.
-export function planSetsFromTarget(target) {
-  const m = String(target || '').match(/^(\d+)\s*[x×]/i)
-  return m ? +m[1] : 1
+// What Floor Log fills in from the plan: how many sets ("1–2" takes the low
+// number) and each set's reps, time or distance, and tempo.
+function doseOf(amount) {
+  return {
+    setCount: Math.min(Math.max(parseInt(amount.sets, 10) || 1, 1), 20),
+    reps: repsNumber(amount.reps),
+    tempo: amount.tempo || null,
+    ...measureOf(amount.reps),
+  }
 }
 
 export function contextFor(program) {
@@ -106,9 +110,8 @@ export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits
   const generated = resolveSession(week, dayIndex, days[wd], cx)
   const sess = edits?.length ? applyEdits(generated, edits, { dayIndex, athleteId }) : generated
 
-  // `prescribed` = the lift rows (set boxes); `sections` = warm-up,
-  // coordination, speed and finisher rows (a plain list), everything Build
-  // Program shows for the day. A lift that isn't in the exercise database
+  // `prescribed` = the lift rows; `sections` = warm-up, coordination, speed
+  // and finisher rows — everything Build Program shows for the day. A lift that isn't in the exercise database
   // (some of the program's own, or a facility's) keeps its name, with no
   // coefficient. Exercises the coach removed from the day are left out.
   const prescribed = []
@@ -121,16 +124,15 @@ export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits
     ;(b.rows || []).forEach((row) => {
       if (row.removed) return
       const amount = row.amount || parseAmount(row.vol)
-      const tempo = amount.tempo || null
       if (b.kind !== 'lift') {
         const target = coreAmount(amount) || amount.note
-        sections.push({ index: next[b.kind]++, exercise: row.ex, target, prescribed: row.ex, purpose: row.purpose, reps: null, tempo })
+        sections.push({ index: next[b.kind]++, exercise: row.ex, target, prescribed: row.ex, purpose: row.purpose, ...doseOf(amount) })
         return
       }
       const exercise = row.wkKey || wkMatch(row.ex) || row.ex
       // Sets x reps when there is one, else the plan's own words.
       const target = amount.sets && amount.reps ? coreAmount(amount) : String(row.vol).split(' ')[0]
-      prescribed.push({ exercise, target, prescribed: row.ex, purpose: row.purpose, reps: repsNumber(amount.reps), tempo })
+      prescribed.push({ exercise, target, prescribed: row.ex, purpose: row.purpose, ...doseOf(amount) })
     })
   })
 

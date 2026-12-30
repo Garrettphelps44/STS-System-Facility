@@ -4,7 +4,6 @@
 // track.floor blob to operate on an athlete's fetched session history
 // + the currently-open program, but every formula/constant is unchanged.
 import { buildCalMap } from '../build-program/calendar'
-import { wkValue } from '../build-program/engine/workload'
 import { isBarbellMovement, roundPlate, weekOfDate } from './floorEngine'
 
 const PROG_RATE = 0.02 // each week's total ~2% above the last (Garrett: 1-2%)
@@ -121,13 +120,14 @@ export function priorWeekWeights(exerciseHistory, program, beforeWeek) {
   const days = (program.constraints || {}).days || {}
   const calMap = buildCalMap(program.start_date, days)
   const byExercise = {}
-  exerciseHistory.forEach(({ date, dayIndex, exercise, setIndex, weight }) => {
+  exerciseHistory.forEach(({ date, dayIndex, exercise, setIndex, weight, logged }) => {
     if (weight == null || !exercise) return
     const week = sessionWeek(calMap, program, date, dayIndex)
     if (week == null || week >= beforeWeek) return
     const weeks = byExercise[exercise] || (byExercise[exercise] = {})
     const prev = weeks[week]
-    if (!prev || setIndex >= prev.setIndex) weeks[week] = { weight, setIndex }
+    // A set they logged beats one that was only filled in for them.
+    if (!prev || (logged && !prev.logged) || (!!logged === prev.logged && setIndex >= prev.setIndex)) weeks[week] = { weight, setIndex, logged: !!logged }
   })
   const lookup = {}
   Object.entries(byExercise).forEach(([exercise, weeks]) => {
@@ -159,12 +159,13 @@ const EMPTY_BAR_WEIGHT = 45
 //      (a saved weight of 0 is "nothing entered", not a real assessment),
 //   3. an empty bar if it's a barbell movement,
 //   4. otherwise left blank.
-// `rows` are floor_logs rows; returns [{ id, weight, value }].
-export function planAutoFill({ rows, assessedWeights, priorWeights, ft, inch }) {
+// `rows` are floor_logs rows; returns [{ id, weight }]. No score: a set counts
+// only once someone logs it.
+export function planAutoFill({ rows, assessedWeights, priorWeights }) {
   const alreadyWeighted = new Set(rows.filter((r) => r.weight != null).map((r) => r.exercise_index))
   const updates = []
   rows.forEach((row) => {
-    if (row.weight != null || alreadyWeighted.has(row.exercise_index)) return
+    if (row.weight != null || row.logged_at || alreadyWeighted.has(row.exercise_index)) return
     const prior = priorWeights[row.exercise]
     const b = assessedWeights?.[row.exercise]
     let w
@@ -172,7 +173,7 @@ export function planAutoFill({ rows, assessedWeights, priorWeights, ft, inch }) 
     else if (b != null && b > 0) w = roundPlate(b * MAIN_LIFT_FIRST_PCT, row.exercise)
     else if (isBarbellMovement(row.exercise)) w = EMPTY_BAR_WEIGHT
     else return
-    updates.push({ id: row.id, weight: w, value: wkValue(row.exercise, ft, inch, row.set_index + 1, w, row.reps, row.tempo ?? null) })
+    updates.push({ id: row.id, weight: w })
   })
   return updates
 }

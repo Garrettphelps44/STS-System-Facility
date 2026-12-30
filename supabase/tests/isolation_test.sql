@@ -1168,6 +1168,76 @@ begin;
   end $$;
 commit;
 
+-- 3bj. Added with 0021: athlete A CAN save time and distance on their own set.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.floor_logs set time_sec = 12.5, distance = 20, distance_unit = 'yd' where session_id = 'a7111111-0000-0000-0000-000000000001';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A can save time and distance on own sets', n > 0, n || ' row(s) changed');
+  end $$;
+commit;
+
+-- 3bk. Added with 0021: athlete A cannot do that on teammate A2.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.floor_logs set time_sec = 1, distance = 1 where athlete_id = 'a2222222-0000-0000-0000-000000000002';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot set time or distance on a teammate', n = 0, n || ' row(s) changed');
+  end $$;
+commit;
+
+-- 3bl. Added with 0021: owner A cannot do that in facility B.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.floor_logs set time_sec = 1, distance = 1 where facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('owner A cannot set time or distance in facility B', n = 0, n || ' row(s) changed');
+  end $$;
+commit;
+
+-- 3bm. Added with 0021 (Remove set): athlete A cannot delete a teammate's set.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    delete from public.floor_logs where athlete_id = 'a2222222-0000-0000-0000-000000000002';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot delete a teammate''s sets', n = 0, n || ' row(s) changed');
+  end $$;
+commit;
+
+-- 3bn. Added with 0021 (Remove set): athlete A CAN delete a set from their own session.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    delete from public.floor_logs where session_id = 'a7111111-0000-0000-0000-000000000001' and set_index = 1;
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A can remove a set from own session', n = 1, n || ' row(s) changed');
+  end $$;
+commit;
+
 -- ---------------------------------------------------------------------
 -- 4. Report — back on the elevated connection role.
 -- ---------------------------------------------------------------------

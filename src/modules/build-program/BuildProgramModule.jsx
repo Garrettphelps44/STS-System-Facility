@@ -101,10 +101,10 @@ export function BuildProgramModule() {
     }
   }
 
-  // Deleting the open program: first work out who is on it (their own
-  // program, or the default = newest when they have none) to say so.
-  async function askDelete() {
-    const target = programs.find((p) => p.id === draft.id)
+  // Before deleting: work out who is on the program (their own program, or
+  // the default = newest when they have none) to say so.
+  async function askDelete(programId) {
+    const target = programs.find((p) => p.id === programId)
     if (!target) return
     setError('')
     setNotice('')
@@ -133,7 +133,8 @@ export function BuildProgramModule() {
     setPendingDelete(null)
     try {
       const list = await refreshPrograms()
-      setDraft(freshDraft(list.map((p) => p.name)))
+      // Deleting some other program leaves what's being set up alone.
+      if (draft.id === id) setDraft(freshDraft(list.map((p) => p.name)))
       setPage('constraints')
       setNotice(`Deleted ${name}.`)
       window.scrollTo(0, 0)
@@ -149,8 +150,8 @@ export function BuildProgramModule() {
   if (loading) return <p className="sub">Loading programs…</p>
 
   const count = pendingDelete?.athleteIds.length || 0
-  // Only while the program it asks about is still the one on screen.
-  const deleteConfirm = pendingDelete && pendingDelete.id === draft.id && (
+  // Shown only beside the program it asks about.
+  const deleteConfirmFor = (programId) => pendingDelete && pendingDelete.id === programId && (
     <div className="att-confirm" role="alertdialog" aria-label="Delete program">
       <span>
         Delete <b>{pendingDelete.name}</b>? Its calendar edits are removed
@@ -167,24 +168,26 @@ export function BuildProgramModule() {
   )
 
   return (
-    <div>
+    <div className="bp-compact">
       {error && <p className="error-text" role="alert">{error}</p>}
       {notice && <p className="att-notice" role="status">✓ {notice}</p>}
       {page === 'output' && (
-        <button className="btn ghost" type="button" onClick={() => setPage('constraints')} style={{ marginBottom: 18 }}>
+        <button className="btn ghost" type="button" onClick={() => setPage('constraints')} style={{ marginBottom: 6 }}>
           Edit constraints
         </button>
       )}
       {page === 'constraints' ? (
         <ConstraintsPage
+          key={draft.id || 'new'}
           draft={draft}
           onPatch={patchDraft}
           programs={programs}
-          onLoadProgram={(id) => handleLoadProgram(id, 'constraints')}
+          onOpenProgram={(id) => handleLoadProgram(id, 'output')}
+          onEditProgram={(id) => handleLoadProgram(id, 'constraints')}
           onSaveAndBuild={handleSaveAndBuild}
           saving={saving}
           onDelete={askDelete}
-          deleteConfirm={deleteConfirm}
+          deleteConfirmFor={deleteConfirmFor}
         />
       ) : (
         <ProgramOutputPage
@@ -195,7 +198,7 @@ export function BuildProgramModule() {
           onLoadProgram={(id) => handleLoadProgram(id, 'output')}
           onNewProgram={handleNewProgram}
           onDelete={askDelete}
-          deleteConfirm={deleteConfirm}
+          deleteConfirm={deleteConfirmFor(draft.id)}
           onSaveStartDate={async (startDate) => {
             patchDraft({ startDate })
             if (draft.id) {

@@ -67,3 +67,21 @@ export function repsNumber(reps) {
   const m = String(reps || '').trim().match(/^(\d+)(?:\s*[–-]\s*\d+)?\+?$/)
   return m ? +m[1] : null
 }
+
+const UNITS = { yd: 'yd', yds: 'yd', yard: 'yd', yards: 'yd', m: 'm', meter: 'm', meters: 'm', ft: 'ft', mi: 'mi', km: 'km' }
+
+// A reps entry that's a time or a distance, for Floor Log's boxes:
+// "30 sec" -> { time_sec: 30 }, "20 yd" -> { distance: 20, distance_unit: 'yd' }.
+// Anything else (a rep count, "cal") -> {}. A range takes its low end.
+export function measureOf(reps) {
+  const s = String(reps || '').trim()
+  const clock = s.match(/^(\d+):(\d{2})$/)
+  if (clock) return { time_sec: +clock[1] * 60 + +clock[2] }
+  const m = s.match(/^(\d+(?:\.\d+)?)(?:\s*[–-]\s*\d+(?:\.\d+)?)?\+?\s*([a-z]+)$/i)
+  if (!m) return {}
+  const n = +m[1]
+  const unit = m[2].toLowerCase()
+  if (/^(s|secs?|seconds?)$/.test(unit)) return { time_sec: n }
+  if (/^(mins?|minutes?)$/.test(unit)) return { time_sec: n * 60 }
+  return UNITS[unit] ? { distance: n, distance_unit: UNITS[unit] } : {}
+}

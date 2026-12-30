@@ -1,16 +1,53 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { SYS, SYSFAM } from './engine/systems'
 import { EQCATS, PRESETS, EQUIPMENT, equipmentFromCats, catsFromEquipment } from './engine/pool'
 import { activeLanes, suggestedMax, suggestedGroups } from './engine/groups'
 import { liftCount } from './engine/session'
-import { DAYS, SKILLS, LENGTHS, SPORTS } from './constants'
+import { DAYS, SKILLS, LENGTHS, SPORTS, isoToDate } from './constants'
 import { REFERENCE_PANELS } from './referenceContent'
 import { ReferenceModal } from './ReferenceModal'
 
-// Steps 00-06 per the constraints flow, plus Groups and the 4 static
-// reference panels kept out of the way (collapsed, click to reveal) —
+// One numbered question. Closed, it shows the current answer.
+function Step({ index, title, answer, open, onToggle, children }) {
+  const n = String(index).padStart(2, '0')
+  return (
+    <section className="panel bp-step" id={`bp-step-${index}`}>
+      <button className="bp-head" type="button" aria-expanded={open} onClick={onToggle}>
+        <span className="bp-title">
+          <span className="eyebrow">Step {n}</span>
+          <span className="bp-name">{title}</span>
+        </span>
+        {!open && <span className="sub bp-answer">{answer}</span>}
+        <span className="bp-sign" aria-hidden="true">{open ? '–' : '+'}</span>
+      </button>
+      {open && <div className="bp-body">{children}</div>}
+    </section>
+  )
+}
+
+const NextButton = ({ onClick, disabled }) => (
+  <button className="btn primary bp-next" type="button" onClick={onClick} disabled={disabled}>Next</button>
+)
+
+const shortDate = (iso) => isoToDate(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+
+// Built programs on top, then Steps 00-06 one at a time, plus Groups and the
+// 4 static reference panels kept out of the way (collapsed, click to reveal) —
 // neither is one of the primary numbered steps.
-export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSaveAndBuild, saving, onDelete, deleteConfirm }) {
+export function ConstraintsPage({ draft, onPatch, programs, onOpenProgram, onEditProgram, onSaveAndBuild, saving, onDelete, deleteConfirmFor }) {
+  // The open question: a new program starts on the first; a saved one opens
+  // with every answer showing.
+  const [step, setStep] = useState(draft.id ? null : 0)
+  const [picked, setPicked] = useState(draft.id) // the saved program tapped
+  const firstRender = useRef(true)
+  useEffect(() => {
+    if (firstRender.current) { firstRender.current = false; return }
+    if (step != null) document.getElementById(`bp-step-${step}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [step])
+  const stepProps = (index) => ({ index, open: step === index, onToggle: () => setStep((s) => (s === index ? null : index)) })
+  // A one-answer question closes itself and opens the next.
+  const answer = (index, patch) => { onPatch(patch); setStep(index + 1) }
+
   const [openFam, setOpenFam] = useState(() => {
     const fam = SYSFAM.find(([, ids]) => ids.includes(draft.system))
     return fam ? fam[0] : null
@@ -46,22 +83,52 @@ export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSav
 
   return (
     <div>
-      <section className="panel">
-        <p className="eyebrow">Step 00</p>
-        <h2>Programming system</h2>
+      {programs.length > 0 && (
+        <section className="panel">
+          <p className="eyebrow">Your programs</p>
+          <p className="sub">Tap one to open, edit or delete it.</p>
+          <div className="bp-programs">
+            {programs.map((p) => {
+              const on = picked === p.id
+              const days = DAYS.filter((d) => p.constraints?.days?.[d]).length
+              return (
+                <div key={p.id} className={on ? 'bp-program bp-program-on' : 'bp-program'}>
+                  <button className="bp-program-head" type="button" aria-expanded={on} onClick={() => setPicked(on ? null : p.id)}>
+                    <b>{p.name}</b>
+                    <small className="sub">
+                      {SYS[p.system] ? SYS[p.system].tag : p.system} · {days} day{days === 1 ? '' : 's'}/wk
+                      {p.start_date ? ` · starts ${shortDate(p.start_date)}` : ''}
+                    </small>
+                  </button>
+                  {on && (
+                    <div className="bp-program-actions">
+                      <button className="btn primary btn-small" type="button" onClick={() => onOpenProgram(p.id)}>Open program</button>
+                      <button className="btn ghost btn-small" type="button" onClick={() => onEditProgram(p.id)}>Edit setup</button>
+                      <button className="btn ghost btn-small bp-delete" type="button" onClick={() => onDelete(p.id)}>Delete</button>
+                    </div>
+                  )}
+                  {on && deleteConfirmFor(p.id)}
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      <Step {...stepProps(0)} title="Programming system" answer={sys.name}>
         <p className="sub">Pick the method — it re-drives all 52 weeks</p>
         {SYSFAM.map(([fam, ids]) => {
           const open = openFam === fam
           const selected = ids.includes(draft.system)
           return (
-            <div key={fam} style={{ marginBottom: 8 }}>
+            <div key={fam} style={{ marginBottom: 4 }}>
               <button className="btn ghost" type="button" aria-expanded={open} onClick={() => setOpenFam(open ? null : fam)}>
                 {fam} {selected && <b>{SYS[draft.system].tag}</b>} {open ? '–' : '+'}
               </button>
               {open && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
                   {ids.map((id) => (
-                    <button className="btn" key={id} type="button" aria-pressed={draft.system === id} onClick={() => onPatch({ system: id })}>
+                    <button className="btn" key={id} type="button" aria-pressed={draft.system === id} onClick={() => answer(0, { system: id })}>
                       {SYS[id].name}
                       <br />
                       <small>{SYS[id].blurb}</small>
@@ -75,34 +142,30 @@ export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSav
         <p className="sub">
           <b>{sys.name}.</b> {sys.intro}
         </p>
-      </section>
+      </Step>
 
-      <section className="panel">
-        <p className="eyebrow">Step 01</p>
-        <h2>Time of session</h2>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <Step {...stepProps(1)} title="Time of session" answer={`${draft.sessionLength} min`}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {LENGTHS.map((m) => (
-            <button className="btn" key={m} type="button" aria-pressed={draft.sessionLength === m} onClick={() => onPatch({ sessionLength: m })}>
+            <button className="btn" key={m} type="button" aria-pressed={draft.sessionLength === m} onClick={() => answer(1, { sessionLength: m })}>
               {m} min
               <br />
               <small>{m <= 30 ? '1 block' : liftCount(m) + ' blocks'}</small>
             </button>
           ))}
         </div>
-      </section>
+      </Step>
 
-      <section className="panel">
-        <p className="eyebrow">Step 02</p>
-        <h2>Equipment</h2>
-        <p className="sub">Tap what you actually have</p>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+      <Step {...stepProps(2)} title="Equipment" answer={cats.length ? EQCATS.filter((c) => cats.includes(c.id)).map((c) => c.l).join(', ') : 'Bodyweight only'}>
+        <p className="sub">Tap what you actually have, then Next</p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
           {PRESETS.map((p, i) => (
             <button className="btn ghost" key={i} type="button" onClick={() => onPatch({ equipment: equipmentFromCats(p.cats) })}>
               {p.l}
             </button>
           ))}
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {EQCATS.map((c) => (
             <button className="btn" key={c.id} type="button" aria-pressed={cats.includes(c.id)} onClick={() => toggleCat(c.id)}>
               {c.l}
@@ -114,11 +177,11 @@ export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSav
         {!cats.length && (
           <p className="sub">Nothing selected — the engine will fall back to bodyweight only. It never programs gear you don't have.</p>
         )}
-        <button className="btn ghost" type="button" onClick={() => setShowExact((s) => !s)} style={{ marginTop: 12 }}>
+        <button className="btn ghost" type="button" onClick={() => setShowExact((s) => !s)} style={{ marginTop: 6 }}>
           {showExact ? 'Hide exact equipment counts' : 'Exact equipment counts (optional)'}
         </button>
         {showExact && (
-          <div style={{ marginTop: 12 }}>
+          <div style={{ marginTop: 6 }}>
             <p className="sub">For facilities that want to be exact — set real counts per item. Also feeds Groups below.</p>
             {EQUIPMENT.map(([key, label]) => (
               <label className="field" key={key}>
@@ -133,14 +196,15 @@ export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSav
             ))}
           </div>
         )}
-      </section>
+        <div><NextButton onClick={() => setStep(3)} /></div>
+      </Step>
 
       <section className="panel">
         <button className="btn ghost" type="button" onClick={() => setShowGroups((s) => !s)}>
           {showGroups ? 'Hide groups' : 'Groups (optional)'}
         </button>
         {showGroups && (
-          <div style={{ marginTop: 12 }}>
+          <div style={{ marginTop: 6 }}>
             <p className="sub">How athletes split into lanes based on your equipment — uses the exact counts above.</p>
             <label className="field">
               <span className="lab">Max athletes training at once</span>
@@ -167,10 +231,9 @@ export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSav
         )}
       </section>
 
-      <section className="panel">
-        <p className="eyebrow">Step 03</p>
-        <h2>Days</h2>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <Step {...stepProps(3)} title="Days" answer={activeDays.join(' · ') || 'No days yet'}>
+        <p className="sub">Tap a day to switch between Off, Lift, Both and Speed, then Next</p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {DAYS.map((day) => {
             const st = draft.days[day]
             const ml = { lifting: 'Lift', both: 'Both', conditioning: 'Speed' }[st] || 'Off'
@@ -183,68 +246,44 @@ export function ConstraintsPage({ draft, onPatch, programs, onLoadProgram, onSav
             )
           })}
         </div>
-      </section>
+        <div><NextButton onClick={() => setStep(4)} disabled={!activeDays.length} /></div>
+      </Step>
 
-      <section className="panel">
-        <p className="eyebrow">Step 04</p>
-        <h2>Skill level</h2>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <Step {...stepProps(4)} title="Skill level" answer={SKILLS.find(([v]) => v === draft.skill)?.[1] || draft.skill}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {SKILLS.map(([v, l, s]) => (
-            <button className="btn" key={v} type="button" aria-pressed={draft.skill === v} onClick={() => onPatch({ skill: v })}>
+            <button className="btn" key={v} type="button" aria-pressed={draft.skill === v} onClick={() => answer(4, { skill: v })}>
               {l}
               <br />
               <small>{s}</small>
             </button>
           ))}
         </div>
-      </section>
+      </Step>
 
-      <section className="panel">
-        <p className="eyebrow">Step 05</p>
-        <h2>Sport</h2>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <Step {...stepProps(5)} title="Sport" answer={draft.sport}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {SPORTS.map((s) => (
-            <button className="btn" key={s} type="button" aria-pressed={draft.sport === s} onClick={() => onPatch({ sport: s })}>
+            <button className="btn" key={s} type="button" aria-pressed={draft.sport === s} onClick={() => answer(5, { sport: s })}>
               {s}
             </button>
           ))}
         </div>
-      </section>
+      </Step>
 
-      <section className="panel">
-        <p className="eyebrow">Step 06</p>
-        <h2>Program name</h2>
+      <Step {...stepProps(6)} title="Program name" answer={draft.name}>
         <label className="field">
+          <span className="lab">Name</span>
           <input value={draft.name} onChange={(e) => onPatch({ name: e.target.value })} placeholder="e.g. Varsity FB Off-Season" />
         </label>
-        {programs.length > 0 && (
-          <div>
-            <p className="sub">Saved programs — tap to load & edit</p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {programs.map((p) => (
-                <button className="btn" key={p.id} type="button" aria-pressed={draft.id === p.id} onClick={() => onLoadProgram(p.id)}>
-                  {p.name}
-                  <br />
-                  <small>{SYS[p.system] ? SYS[p.system].tag : p.system}</small>
-                </button>
-              ))}
-            </div>
-            {programs.some((p) => p.id === draft.id) && (
-              <button className="btn ghost btn-small" type="button" onClick={onDelete} style={{ margin: '12px 0' }}>
-                Delete {programs.find((p) => p.id === draft.id).name}
-              </button>
-            )}
-            {deleteConfirm}
-          </div>
-        )}
-      </section>
+      </Step>
 
       <section className="panel">
         <button className="btn ghost" type="button" onClick={() => setShowReference((s) => !s)}>
           {showReference ? 'Hide reference' : 'Reference (optional)'}
         </button>
         {showReference && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
             {REFERENCE_PANELS.map((p) => (
               <button className="btn ghost" key={p.key} type="button" onClick={() => setOpenRefKey(p.key)}>
                 {p.title}

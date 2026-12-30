@@ -5,7 +5,7 @@ import { supabase } from '../../lib/supabase'
 export async function fetchPrograms(facilityId) {
   const { data, error } = await supabase
     .from('programs')
-    .select('id, name, system, start_date, created_at')
+    .select('id, name, system, start_date, constraints, created_at')
     .eq('facility_id', facilityId)
     .order('created_at', { ascending: false })
   if (error) throw error
