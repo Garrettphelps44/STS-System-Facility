@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { SYS } from './engine/systems'
 import { resolveSession } from './engine/session'
-import { addKey, applyEdits, editsAt } from './engine/edits'
+import { addKey, applyEdits, editsAt, exDisplay } from './engine/edits'
+import { formatAmount } from './engine/amount'
 import * as api from './buildProgramApi'
 import * as exercisesApi from './exercisesApi'
 import * as trackerApi from '../tracker/trackerApi'
@@ -14,6 +15,21 @@ import { SessionModal } from './SessionModal'
 // 960-1024) — pills, method-info panel, program switcher, calendar, and
 // the day-click session modal.
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
+// Tempo has its own column on an edit; `vol` holds the rest of the amount.
+const volOf = (a) => formatAmount({ ...a, tempo: '' })
+const amountText = (a) => formatAmount(a) || 'no amount'
+
+// What `next` ({ exercise, sets, reps, tempo, note }) changes about the plan
+// underneath — only that is stored.
+function changeFrom(below, next, removed) {
+  return {
+    exercise: sameName(next.exercise, below.wkKey || below.ex) || sameName(next.exercise, below.ex) ? null : next.exercise,
+    vol: volOf(next) === volOf(below.amount) ? null : volOf(next),
+    tempo: next.tempo === below.amount.tempo ? null : next.tempo,
+    removed: !!removed === !!below.removed ? null : !!removed,
+  }
+}
+const asShown = (row) => ({ exercise: row.wkKey || row.ex, ...row.amount })
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, onNewProgram, onSaveStartDate, onDelete, deleteConfirm }) {
@@ -129,40 +145,56 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
   const scopeText = (scope) => (scope === 'day' ? 'this day only' : `week ${openInfo.week} on`)
   const whoText = () => (viewAthlete ? ` for ${viewAthlete.name}` : '')
 
+  const dayLabel = () => `Week ${openInfo.week} · Session ${openSession.code}`
+
   async function handleResetRow(row, below, scope) {
     const spot = spotFor(row)
     // A one-day reset while a longer edit at this level still covers this
     // week pins the day back to the plan underneath.
     const stillCovered = scope === 'day' && editsAt(edits, { ...spot, athleteId: spot.athleteId })
       .some((e) => !(e.week_from === spot.week && e.week_to === spot.week))
-    await api.resetProgramEdit(facilityId, spot, scope, stillCovered, { exercise: below.ex, vol: below.vol })
-    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: ${below.ex} back to plan${whoText()} (${scopeText(scope)}).`)
+    await api.resetProgramEdit(facilityId, spot, scope, stillCovered,
+      { exercise: below.ex, vol: volOf(below.amount), tempo: below.amount.tempo, removed: !!below.removed })
+    await afterEdit(scope, `${dayLabel()}: ${below.ex} back to plan${whoText()} (${scopeText(scope)}).`)
   }
 
   async function handleSaveRow(row, below, next, scope, created) {
-    // Only what differs from the plan underneath is stored.
-    const change = {
-      exercise: sameName(next.exercise, below.wkKey || below.ex) || sameName(next.exercise, below.ex) ? null : next.exercise,
-      vol: next.vol === below.vol ? null : next.vol,
-    }
-    if (change.exercise == null && change.vol == null) return handleResetRow(row, below, scope)
+    const change = changeFrom(below, next, row.removed)
+    if (Object.values(change).every((v) => v == null)) return handleResetRow(row, below, scope)
     await api.saveProgramEdit(facilityId, spotFor(row), scope, change)
-    const name = change.exercise ? change.exercise.charAt(0).toUpperCase() + change.exercise.slice(1) : below.ex
-    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: saved ${name} · ${next.vol}${whoText()} (${scopeText(scope)}).`, created)
+    const name = change.exercise ? exDisplay(change.exercise) : below.ex
+    await afterEdit(scope, `${dayLabel()}: saved ${name} · ${amountText(next)}${whoText()} (${scopeText(scope)}).`, created)
+  }
+
+  // Takes a generated exercise off the day. Any swap or amount already on it
+  // at this level is kept with it.
+  async function handleRemoveRow(row, below, scope) {
+    await api.saveProgramEdit(facilityId, spotFor(row), scope, changeFrom(below, asShown(row), true))
+    await afterEdit(scope, `${dayLabel()}: removed ${row.ex}${whoText()} (${scopeText(scope)}).`)
+  }
+
+  // For an athlete: put back an exercise the whole program has removed.
+  async function handleRestoreRow(row, below, scope) {
+    await api.saveProgramEdit(facilityId, spotFor(row), scope, changeFrom(below, asShown(row), false))
+    await afterEdit(scope, `${dayLabel()}: put back ${row.ex}${whoText()} (${scopeText(scope)}).`)
   }
 
   async function handleAddExercise(block, blockIndex, next, scope, created) {
     const added = await api.addDayExercise(facilityId, {
       programId: draft.id, athleteId: viewAthlete?.id || null, dayIndex: openInfo.di, week: openInfo.week,
       blockIndex, key: addKey(block),
-    }, scope, next)
-    const name = next.exercise.charAt(0).toUpperCase() + next.exercise.slice(1)
-    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: added ${name} · ${next.vol} to ${block.label}${whoText()} (${scopeText(scope)}).`, created, added)
+    }, scope, { exercise: next.exercise, vol: volOf(next), tempo: next.tempo || null })
+    await afterEdit(scope, `${dayLabel()}: added ${exDisplay(next.exercise)} · ${amountText(next)} to ${block.label}${whoText()} (${scopeText(scope)}).`, created, added)
+  }
+
+  async function handleSaveAdded(row, next, scope, created) {
+    await api.changeDayExercise(row.edit, openInfo.week, scope, { exercise: next.exercise, vol: volOf(next), tempo: next.tempo || null })
+    await afterEdit(scope, `${dayLabel()}: saved ${exDisplay(next.exercise)} · ${amountText(next)}${whoText()} (${scopeText(scope)}).`, created)
   }
 
   async function handleRemoveAdded(row, scope) {
     await api.removeDayExercise(row.edit, openInfo.week, scope)
-    await afterEdit(scope, `Week ${openInfo.week} · Session ${openSession.code}: removed ${row.ex}${whoText()} (${scopeText(scope)}).`)
+    await afterEdit(scope, `${dayLabel()}: removed ${row.ex}${whoText()} (${scopeText(scope)}).`)
   }
 
   return (
@@ -264,7 +296,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
         <p className="sub pe-hint">
           {viewAthlete
             ? <>Showing <b>{viewAthlete.name}</b>'s plan — edits you make apply to them only.</>
-            : <>Tap a day, then ✎ on an exercise to change it or its sets × reps.{onProgram.length ? ' Pick an athlete under Viewing to change just their plan.' : ''}</>}
+            : <>Tap a day, then ✎ on an exercise to change it, its sets, reps or tempo, or remove it.{onProgram.length ? ' Pick an athlete under Viewing to change just their plan.' : ''}</>}
         </p>
       ) : (
         <p className="sub pe-hint">Save the program to edit its days.</p>
@@ -343,7 +375,10 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
           viewingName={viewAthlete?.name || ''}
           onSaveRow={handleSaveRow}
           onResetRow={handleResetRow}
+          onRemoveRow={handleRemoveRow}
+          onRestoreRow={handleRestoreRow}
           onAddExercise={handleAddExercise}
+          onSaveAdded={handleSaveAdded}
           onRemoveAdded={handleRemoveAdded}
           custom={customExercises}
           onAddNew={handleAddNewExercise}

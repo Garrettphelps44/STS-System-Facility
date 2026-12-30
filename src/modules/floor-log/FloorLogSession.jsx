@@ -197,10 +197,13 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
     .filter((s) => isSectionIndex(s.exercise_index))
     .map((s) => ({ ...s, id: s.sets[0].id }))
   const warmupRows = sectionRows.filter((r) => r.exercise_index < SECTION_BASE.cond)
-  const speedRows = sectionRows.filter((r) => r.exercise_index >= SECTION_BASE.cond)
-  const finisher = ctx && !ctx.custom && !ctx.offday ? ctx.finisher || [] : []
+  const speedRows = sectionRows.filter((r) => r.exercise_index >= SECTION_BASE.cond && r.exercise_index < SECTION_BASE.finisher)
+  const finisherRows = sectionRows.filter((r) => r.exercise_index >= SECTION_BASE.finisher)
+  // Suggestions from the program, shown under the finisher exercises.
+  const ideas = ctx && !ctx.custom && !ctx.offday ? ctx.finisher || [] : []
+  const hasFinisher = finisherRows.length > 0 || ideas.length > 0
   // Numbered in order, skipping any the day doesn't have. Data is always 1.
-  const order = [warmupRows.length && 'warmup', liftSlots.length && 'lift', speedRows.length && 'speed', finisher.length && 'finisher'].filter(Boolean)
+  const order = [warmupRows.length && 'warmup', liftSlots.length && 'lift', speedRows.length && 'speed', hasFinisher && 'finisher'].filter(Boolean)
   const numberOf = (name) => order.indexOf(name) + 2
   const countOf = (n) => `${n} exercise${n === 1 ? '' : 's'}`
   // Anything entered that replacing this session's exercises would clear.
@@ -603,9 +606,10 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
         </Section>
       )}
 
-      {finisher.length > 0 && (
-        <Section number={numberOf('finisher')} title="Finisher" open={!!open.finisher} onToggle={() => setSection('finisher')}>
-          <p className="sub" style={{ margin: 0 }}>{finisher.join(' · ')}</p>
+      {hasFinisher && (
+        <Section number={numberOf('finisher')} title="Finisher" note={finisherRows.length ? countOf(finisherRows.length) : undefined} open={!!open.finisher} onToggle={() => setSection('finisher')}>
+          {finisherRows.length > 0 && <SectionRows draftKey={openKey} rows={finisherRows} custom={customExercises} onAddNew={onAddNewExercise} onSave={handleChangeRow} />}
+          {ideas.length > 0 && <p className="sub" style={{ margin: finisherRows.length ? '8px 0 0' : 0 }}>Ideas: {ideas.join(' · ')}</p>}
         </Section>
       )}
 

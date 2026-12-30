@@ -1,6 +1,6 @@
 import { supabase } from '../../lib/supabase'
 import { fetchAllRows } from '../../lib/fetchAllRows'
-import { isChangedRow, isSectionIndex, purposeLabel, resolveDaySession, SECTION_BASE } from './floorEngine'
+import { isChangedRow, isSectionIndex, purposeLabel, rangeBase, rangeEnd, resolveDaySession } from './floorEngine'
 
 const LOG_COLS = 'id, exercise_index, exercise, target, prescribed, purpose, set_index, weight, reps, tempo, value, logged_at'
 
@@ -113,7 +113,7 @@ export async function seedExercises(facilityId, sessionId, athleteId, prescribed
     set_index: 0,
     weight: null,
     reps: p.reps ?? null,
-    tempo: null,
+    tempo: p.tempo ?? null,
     value: null,
   }))
   const { error } = await supabase
@@ -296,8 +296,8 @@ export async function appendAddedExercise(facilityId, athleteIds, program, edit)
     // A day with no warm-up/speed rows at all gets every one, this included,
     // the next time it's opened.
     if (!lift && !rows.some((r) => isSectionIndex(r.exercise_index))) continue
-    const base = lift ? 0 : row.index >= SECTION_BASE.cond ? SECTION_BASE.cond : row.index >= SECTION_BASE.coord ? SECTION_BASE.coord : SECTION_BASE.warmup
-    const end = base === 0 ? SECTION_BASE.warmup : base === SECTION_BASE.cond ? Infinity : base + 50
+    const base = lift ? 0 : rangeBase(row.index)
+    const end = rangeEnd(base)
     const mine = rows.filter((r) => r.exercise_index >= base && r.exercise_index < end)
     const name = String(row.prescribed).toLowerCase()
     if (mine.some((r) => purposeLabel(r.purpose) === 'Added' && String(r.prescribed).toLowerCase() === name)) continue

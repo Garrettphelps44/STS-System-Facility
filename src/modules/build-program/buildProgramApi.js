@@ -57,7 +57,7 @@ export async function deleteProgram(id) {
 
 // ---------- program edits (0015) — see engine/edits.js ----------
 
-const EDIT_COLS = 'id, facility_id, program_id, athlete_id, day_index, week_from, week_to, block_index, row_index, original_ex, exercise, vol, created_at'
+const EDIT_COLS = 'id, facility_id, program_id, athlete_id, day_index, week_from, week_to, block_index, row_index, original_ex, exercise, vol, tempo, removed, created_at'
 
 // athleteId undefined → every edit on the program (coach calendar).
 // athleteId set → the whole-program edits plus that athlete's own
@@ -99,22 +99,27 @@ async function clearSpot(s, scope) {
   }
 }
 
-// change = { exercise, vol } — null fields keep what's underneath.
+// change = { exercise, vol, tempo, removed } — null/missing fields keep
+// what's underneath. It replaces what this level had for the spot.
 export async function saveProgramEdit(facilityId, s, scope, change) {
   await clearSpot(s, scope)
-  if (change.exercise == null && change.vol == null) return
+  const fields = {
+    exercise: change.exercise ?? null, vol: change.vol ?? null,
+    tempo: change.tempo ?? null, removed: change.removed ?? null,
+  }
+  if (Object.values(fields).every((v) => v == null)) return
   const { error } = await supabase.from('program_edits').insert({
     facility_id: facilityId, program_id: s.programId, athlete_id: s.athleteId || null,
     day_index: s.dayIndex, week_from: s.week, week_to: scope === 'day' ? s.week : null,
     block_index: s.blockIndex, row_index: s.rowIndex, original_ex: s.originalEx,
-    exercise: change.exercise, vol: change.vol,
+    ...fields,
   })
   if (error) throw error
 }
 
 // Back to the plan at this level. 'forward' clears it from this week on.
 // 'day' clears a one-day edit — and if a longer edit still covers this
-// week, pins this one day back to `planned` ({ exercise, vol } underneath).
+// week, pins this one day back to `planned` (what's underneath).
 export async function resetProgramEdit(facilityId, s, scope, stillCovered, planned) {
   await clearSpot(s, scope)
   if (scope === 'day' && stillCovered) await saveProgramEdit(facilityId, s, 'day', planned)
@@ -122,11 +127,11 @@ export async function resetProgramEdit(facilityId, s, scope, stillCovered, plann
 
 // "+ Add exercise" on a block. a = { programId, athleteId, dayIndex, week,
 // blockIndex, key } (key = engine/edits addKey(block)).
-export async function addDayExercise(facilityId, a, scope, { exercise, vol }) {
+export async function addDayExercise(facilityId, a, scope, { exercise, vol, tempo }) {
   const { data, error } = await supabase.from('program_edits').insert({
     facility_id: facilityId, program_id: a.programId, athlete_id: a.athleteId || null,
     day_index: a.dayIndex, week_from: a.week, week_to: scope === 'day' ? a.week : null,
-    block_index: a.blockIndex, row_index: 0, original_ex: a.key, exercise, vol,
+    block_index: a.blockIndex, row_index: 0, original_ex: a.key, exercise, vol, tempo,
   }).select(EDIT_COLS).single()
   if (error) throw error
   return data
@@ -168,4 +173,17 @@ export async function removeDayExercise(edit, week, scope) {
     const { error } = await supabase.from('program_edits').insert({ ...rest, week_from: afterFrom, week_to: end, created_at })
     if (error) throw error
   }
+}
+
+// Changes an added exercise on `week` only ('day') or from `week` on
+// ('forward'). The new version goes in first, keeping its place in the list;
+// then the old one is taken off those weeks.
+export async function changeDayExercise(edit, week, scope, { exercise, vol, tempo }) {
+  const { id, ...rest } = edit
+  void id
+  const { error } = await supabase.from('program_edits').insert({
+    ...rest, week_from: week, week_to: scope === 'day' ? week : null, exercise, vol, tempo,
+  })
+  if (error) throw error
+  await removeDayExercise(edit, week, scope)
 }

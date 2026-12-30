@@ -28,6 +28,7 @@ export function Section({ number, title, note, open, onToggle, bare = false, chi
 }
 
 function namesFor(row) {
+  if (row.exercise_index >= SECTION_BASE.finisher) return PICKER_NAMES.finisher
   if (row.exercise_index >= SECTION_BASE.cond) return PICKER_NAMES.cond
   return row.exercise_index >= SECTION_BASE.coord ? PICKER_NAMES.coord : PICKER_NAMES.warmup
 }
@@ -62,7 +63,7 @@ export function SectionRows({ draftKey, rows, custom, onAddNew, onSave }) {
             <tr key={r.exercise_index}>
               <td>{purposeLabel(r.purpose)}</td>
               <td>{name} {isChangedRow(r) && <span className="pe-tag pe-tag-athlete">changed</span>}</td>
-              <td>{r.target}</td>
+              <td>{r.target}{r.sets?.[0]?.tempo ? ` ${r.sets[0].tempo}` : ''}</td>
               <td className="pe-edit-cell">
                 <button
                   className="btn ghost pe-edit-btn"

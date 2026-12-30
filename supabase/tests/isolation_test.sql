@@ -1117,6 +1117,57 @@ begin;
   end $$;
 commit;
 
+-- 3bg. Added with 0020: positive — owner A can save a tempo-only edit and a
+--      removal (neither has an exercise or an amount).
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    begin
+      insert into public.program_edits (facility_id, program_id, day_index, week_from, block_index, row_index, original_ex, tempo)
+      select facility_id, id, 0, 1, 2, 1, 'Iso Tempo', '3010' from public.programs where facility_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' limit 1;
+      get diagnostics n = row_count;
+      insert into public.program_edits (facility_id, program_id, day_index, week_from, block_index, row_index, original_ex, removed)
+      select facility_id, id, 0, 1, 2, 2, 'Iso Removed', true from public.programs where facility_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' limit 1;
+      insert into _test_results (check_name, passed, detail)
+      values ('owner A can save tempo and removal edits', n = 1, 'saved');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('owner A can save tempo and removal edits', false, 'rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3bh. Added with 0020: athlete A cannot change tempo or remove an exercise.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.program_edits set tempo = '9999', removed = true;
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot set tempo or removed on program edits', n = 0, n || ' row(s) updated');
+  end $$;
+commit;
+
+-- 3bi. Added with 0020: owner A cannot do that in facility B.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.program_edits set tempo = '9999', removed = true where facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('owner A cannot set tempo or removed in facility B', n = 0, n || ' row(s) updated');
+  end $$;
+commit;
+
 -- ---------------------------------------------------------------------
 -- 4. Report — back on the elevated connection role.
 -- ---------------------------------------------------------------------

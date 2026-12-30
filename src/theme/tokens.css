@@ -864,6 +864,13 @@ th {
 .pe-fields { display: flex; flex-wrap: wrap; gap: 0 10px; }
 .pe-fields .field { flex: 1 1 220px; }
 .pe-fields .pe-vol { flex: 0 1 150px; }
+/* Program day popup: exercise on its own line, then sets / reps / tempo / load. */
+.pe-fields .pe-ex { flex: 1 1 100%; }
+.pe-fields .pe-num { flex: 1 1 80px; }
+.pe-fields .pe-load { flex: 2 1 120px; }
+.pe-fields .pe-num input, .pe-fields .pe-load input { width: 100%; min-width: 0; }
+.pe-struck { text-decoration: line-through; color: var(--muted); }
+.pe-ideas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 .pe-picker { position: relative; }
 .pe-picker input { width: 100%; }
 .pe-options { position: absolute; top: 100%; left: 0; right: 0; z-index: 10; padding: 8px; max-height: 220px; overflow-y: auto; }

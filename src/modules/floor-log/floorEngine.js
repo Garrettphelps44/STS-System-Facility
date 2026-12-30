@@ -7,13 +7,16 @@ import { buildCalMap } from '../build-program/calendar'
 import { codeLetter, resolveSession } from '../build-program/engine/session'
 import { wkMatch } from '../build-program/engine/workload'
 import { applyEdits } from '../build-program/engine/edits'
+import { coreAmount, parseAmount, repsNumber } from '../build-program/engine/amount'
 
 // Floor Log's numbered sections. Lift rows keep exercise_index 0-99;
-// warm-up, coordination and speed rows have their own ranges, so the
-// index alone says which section a saved row belongs to.
-export const SECTION_BASE = { warmup: 100, coord: 150, cond: 200 }
+// warm-up, coordination, speed and finisher rows have their own ranges, so
+// the index alone says which section a saved row belongs to.
+export const SECTION_BASE = { warmup: 100, coord: 150, cond: 200, finisher: 300 }
 export const isSectionIndex = (i) => i >= SECTION_BASE.warmup
-export const sectionOfIndex = (i) => (i >= SECTION_BASE.cond ? 'speed' : i >= SECTION_BASE.warmup ? 'warmup' : 'lift')
+// The first index of the range `i` falls in (0 = lift), and where it ends.
+export const rangeBase = (i) => Object.values(SECTION_BASE).filter((b) => i >= b).pop() ?? 0
+export const rangeEnd = (base) => Object.values(SECTION_BASE).find((b) => b > base) ?? Infinity
 
 // A warm-up / speed row the athlete or coach changed on Floor Log. Kept in
 // `purpose` (no column of its own); such a day is never re-seeded.
@@ -23,6 +26,7 @@ export const purposeLabel = (purpose) => String(purpose || '').replace(CHANGED, 
 export const markChanged = (purpose) => purposeLabel(purpose) + CHANGED
 
 // Ported from reference/reference:Index.html (setsRepsFrom, ~line 3118).
+// Assessment reads its movements' doses with it.
 export function setsRepsFrom(vol) {
   const rx = String(vol).split(' ')[0]
   const m = rx.match(/^(\d+)\s*[x×]\s*(\d+)/i)
@@ -103,23 +107,30 @@ export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits
   const sess = edits?.length ? applyEdits(generated, edits, { dayIndex, athleteId }) : generated
 
   // `prescribed` = the lift rows (set boxes); `sections` = warm-up,
-  // coordination and speed rows (a plain list), everything Build Program
-  // shows for the day. A lift that isn't in the exercise database (some of
-  // the program's own, or a facility's) keeps its name, with no coefficient.
+  // coordination, speed and finisher rows (a plain list), everything Build
+  // Program shows for the day. A lift that isn't in the exercise database
+  // (some of the program's own, or a facility's) keeps its name, with no
+  // coefficient. Exercises the coach removed from the day are left out.
   const prescribed = []
   const sections = []
   const next = { ...SECTION_BASE }
   let finisher = []
   sess.blocks.forEach((b) => {
-    if (b.kind === 'finisher') { finisher = b.ideas || []; return }
-    b.rows.forEach((row) => {
+    if (b.kind === 'finisher') finisher = b.ideas || []
+    // (The finisher has rows only once edits are laid over it.)
+    ;(b.rows || []).forEach((row) => {
+      if (row.removed) return
+      const amount = row.amount || parseAmount(row.vol)
+      const tempo = amount.tempo || null
       if (b.kind !== 'lift') {
-        sections.push({ index: next[b.kind]++, exercise: row.ex, target: row.vol, prescribed: row.ex, purpose: row.purpose, reps: null })
+        const target = coreAmount(amount) || amount.note
+        sections.push({ index: next[b.kind]++, exercise: row.ex, target, prescribed: row.ex, purpose: row.purpose, reps: null, tempo })
         return
       }
       const exercise = row.wkKey || wkMatch(row.ex) || row.ex
-      const { rx, reps } = setsRepsFrom(row.vol)
-      prescribed.push({ exercise, target: rx, prescribed: row.ex, purpose: row.purpose, reps })
+      // Sets x reps when there is one, else the plan's own words.
+      const target = amount.sets && amount.reps ? coreAmount(amount) : String(row.vol).split(' ')[0]
+      prescribed.push({ exercise, target, prescribed: row.ex, purpose: row.purpose, reps: repsNumber(amount.reps), tempo })
     })
   })
 

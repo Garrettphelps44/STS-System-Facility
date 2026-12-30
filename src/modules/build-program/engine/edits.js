@@ -1,4 +1,4 @@
-// Coach edits on top of a generated program day (program_edits, 0015).
+// Coach edits on top of a generated program day (program_edits, 0015/0020).
 //
 // A program is never stored day by day — resolveSession() generates each
 // day from the program's settings — so an edit is a small override laid
@@ -6,23 +6,27 @@
 //
 // Two levels: whole program (athlete_id null) and one athlete. The
 // athlete level sits on top of the program level. Within a level, for
-// each field (exercise, vol) separately, the most specific edit wins:
-// a one-day edit over a "this week and after" one, then the one that
-// started later, then the newest. An edit only applies while the
-// generated day still has `original_ex` in that spot, so if the program
-// is rebuilt with different settings it stops applying rather than
+// each field (exercise, amount, tempo, removed) separately, the most
+// specific edit wins: a one-day edit over a "this week and after" one,
+// then the one that started later, then the newest. An edit only applies
+// while the generated day still has `original_ex` in that spot, so if the
+// program is rebuilt with different settings it stops applying rather than
 // landing on the wrong exercise.
 //
-// Editable: lift rows and the Core-4 warm-up. A warm-up slot's partner
-// movement rotates every week, so warm-up edits are matched on the slot's
-// fixed anchor (row.purpose, e.g. "Walking Hip Airplane") instead — that's
-// what lets "every week after" hold for a warm-up.
+// Every block is editable. A warm-up or coordination drill rotates every
+// week, so those edits are matched on the slot's fixed purpose
+// (row.purpose, e.g. "Walking Hip Airplane" or "Tennis Ball") instead of
+// the drill's name — that's what lets "every week after" hold for them.
+//
+// `vol` on an edit is sets x reps plus any load note; tempo has its own
+// column (null = keep the one underneath, '' = none). Edits saved before
+// 0020 may carry a tempo code inside vol, which is read out of it.
 import { wkMatch } from './workload'
+import { NO_AMOUNT, formatAmount, parseAmount } from './amount'
 
-// Conditioning rows don't rotate week to week, so they match on the
-// exercise like lift rows do.
-export const EDITABLE_KINDS = ['lift', 'warmup', 'cond']
-export const matchKey = (block, row) => (block.kind === 'warmup' ? row.purpose : row.ex)
+export const EDITABLE_KINDS = ['lift', 'warmup', 'coord', 'cond', 'finisher']
+export const ROTATING_KINDS = ['warmup', 'coord']
+export const matchKey = (block, row) => (ROTATING_KINDS.includes(block.kind) ? row.purpose : row.ex)
 
 // Added exercises ("+ Add exercise" at the end of a block) are program_edits
 // rows too: original_ex = "+" + the block's label pins them to that block
@@ -35,14 +39,6 @@ export const isAdd = (e) => String(e.original_ex || '').startsWith('+')
 
 export const exDisplay = (name) => (name ? name.charAt(0).toUpperCase() + name.slice(1) : '')
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
-
-// "3 x 5 · 70%" → "3x5 · 70%" (Floor Log reads sets x reps off the first
-// word). Returns null unless it starts with sets x reps.
-export function normalizeVol(v) {
-  const s = String(v || '').trim()
-  if (!/^\d+\s*[x×]\s*\d+/i.test(s)) return null
-  return s.replace(/^(\d+)\s*[x×]\s*(\d+)/i, '$1x$2')
-}
 
 function covers(e, week) {
   return e.week_from <= week && (e.week_to == null || e.week_to >= week)
@@ -72,13 +68,36 @@ export function editsAt(edits, { week, dayIndex, blockIndex, rowIndex, originalE
     && same(e.original_ex, originalEx) && covers(e, week))
 }
 
+// The amount an edit leaves behind, starting from the one underneath.
+function mergeAmount(under, vol, tempo) {
+  const next = { ...under }
+  if (vol != null) {
+    const v = parseAmount(vol)
+    next.sets = v.sets
+    next.reps = v.reps
+    next.note = v.note
+    if (v.tempo) next.tempo = v.tempo
+  }
+  if (tempo != null) next.tempo = tempo
+  return next
+}
+
 function applyLevel(row, found, level) {
   const sorted = [...found].sort(rank)
   const ex = sorted.find((e) => e.exercise != null)
   const vol = sorted.find((e) => e.vol != null)
+  const tempo = sorted.find((e) => e.tempo != null)
+  const removed = sorted.find((e) => e.removed != null)
   const out = { ...row }
   if (ex) { out.ex = exDisplay(ex.exercise); out.wkKey = wkMatch(ex.exercise); out.exEdit = level }
-  if (vol) { out.vol = vol.vol; out.prog = false; out.volEdit = level }
+  if (vol || tempo) {
+    out.amount = mergeAmount(row.amount, vol?.vol, tempo?.tempo)
+    // An edit that ends up at the same amount keeps the plan's own words.
+    out.vol = ['sets', 'reps', 'tempo', 'note'].every((k) => out.amount[k] === row.amount[k]) ? row.vol : formatAmount(out.amount)
+    out.prog = false
+    out.volEdit = level
+  }
+  if (removed) { out.removed = removed.removed; out.removedEdit = level }
   return out
 }
 
@@ -86,26 +105,33 @@ function applyLevel(row, found, level) {
 function addedRows(b, blockIndex, edits, { week, dayIndex, athleteId }) {
   const key = addKey(b)
   const levels = [[null, 'program'], ...(athleteId ? [[athleteId, 'athlete']] : [])]
-  return levels.flatMap(([id, level]) => addsAt(edits, { week, dayIndex, blockIndex, key, athleteId: id }).map((e) => ({
-    purpose: 'Added',
-    ex: exDisplay(e.exercise),
-    wkKey: wkMatch(e.exercise),
-    vol: e.vol || '',
-    prog: false,
-    kind: b.kind,
-    blockIndex,
-    added: level,
-    edit: e,
-  })))
+  return levels.flatMap(([id, level]) => addsAt(edits, { week, dayIndex, blockIndex, key, athleteId: id }).map((e) => {
+    const amount = mergeAmount(NO_AMOUNT, e.vol, e.tempo)
+    return {
+      purpose: 'Added',
+      ex: exDisplay(e.exercise),
+      wkKey: wkMatch(e.exercise),
+      amount,
+      vol: formatAmount(amount),
+      prog: false,
+      kind: b.kind,
+      blockIndex,
+      added: level,
+      edit: e,
+    }
+  }))
 }
 
-// session: resolveSession() output. Returns a copy whose editable rows
-// carry the edits, plus on each of those rows:
+// session: resolveSession() output. Returns a copy whose rows carry the
+// edits, plus on each row:
+//   amount    — { sets, reps, tempo, note }
 //   original  — what edits are matched against (the generated exercise;
-//               for a warm-up, the slot's anchor)
-//   kind      — the block's kind ('lift' | 'warmup' | 'cond')
+//               for a warm-up or coordination drill, the slot's purpose)
+//   kind      — the block's kind ('lift' | 'warmup' | 'coord' | …)
 //   blockIndex/rowIndex
-//   exEdit / volEdit — 'program' | 'athlete' when that field was changed
+//   exEdit / volEdit / removedEdit — 'program' | 'athlete' when that was changed
+//   removed   — true when the coach took it off the day (kept in the list so
+//               the calendar can offer it back; Floor Log skips it)
 // `athleteId` null = whole-program view (athlete edits ignored).
 export function applyEdits(session, edits, { dayIndex, athleteId = null }) {
   if (!session) return session
@@ -114,17 +140,16 @@ export function applyEdits(session, edits, { dayIndex, athleteId = null }) {
     ...session,
     blocks: session.blocks.map((b, blockIndex) => {
       if (!EDITABLE_KINDS.includes(b.kind)) return b
-      return {
-        ...b,
-        rows: b.rows.map((r, rowIndex) => {
-          const key = matchKey(b, r)
-          const spot = { week, dayIndex, blockIndex, rowIndex, originalEx: key }
-          let row = { ...r, original: key, kind: b.kind, blockIndex, rowIndex }
-          row = applyLevel(row, editsAt(edits, { ...spot, athleteId: null }), 'program')
-          if (athleteId) row = applyLevel(row, editsAt(edits, { ...spot, athleteId }), 'athlete')
-          return row
-        }).concat(addedRows(b, blockIndex, edits, { week, dayIndex, athleteId })),
-      }
+      // The finisher block has no generated rows, only ideas.
+      const rows = (b.rows || []).map((r, rowIndex) => {
+        const key = matchKey(b, r)
+        const spot = { week, dayIndex, blockIndex, rowIndex, originalEx: key }
+        let row = { ...r, amount: parseAmount(r.vol), original: key, kind: b.kind, blockIndex, rowIndex }
+        row = applyLevel(row, editsAt(edits, { ...spot, athleteId: null }), 'program')
+        if (athleteId) row = applyLevel(row, editsAt(edits, { ...spot, athleteId }), 'athlete')
+        return row
+      })
+      return { ...b, rows: rows.concat(addedRows(b, blockIndex, edits || [], { week, dayIndex, athleteId })) }
     }),
   }
 }
