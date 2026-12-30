@@ -1238,6 +1238,68 @@ begin;
   end $$;
 commit;
 
+-- 3bo. Added with 0022: positive — owner A can save an exercise order.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    begin
+      insert into public.program_edits (facility_id, program_id, day_index, week_from, block_index, row_index, original_ex, row_order)
+      select facility_id, id, 0, 1, 2, 0, '~Iso Block', array['r1', 'r0'] from public.programs where facility_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' limit 1;
+      get diagnostics n = row_count;
+      insert into _test_results (check_name, passed, detail)
+      values ('owner A can save an exercise order', n = 1, n || ' row(s) saved');
+    exception when others then
+      insert into _test_results (check_name, passed, detail)
+      values ('owner A can save an exercise order', false, 'rejected: ' || sqlerrm);
+    end;
+  end $$;
+commit;
+
+-- 3bp. Added with 0022: athlete A cannot change the order.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.program_edits set row_order = array['r0'];
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot change exercise order', n = 0, n || ' row(s) updated');
+  end $$;
+commit;
+
+-- 3bq. Added with 0022: owner A cannot change the order in facility B.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.program_edits set row_order = array['r0'] where facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('owner A cannot change exercise order in facility B', n = 0, n || ' row(s) updated');
+  end $$;
+commit;
+
+-- 3br. Added with 0022: athlete A cannot tag a teammate's sets.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.floor_logs set program_key = '0:r0' where athlete_id = 'a2222222-0000-0000-0000-000000000002';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot set program_key on a teammate', n = 0, n || ' row(s) updated');
+  end $$;
+commit;
+
 -- ---------------------------------------------------------------------
 -- 4. Report — back on the elevated connection role.
 -- ---------------------------------------------------------------------

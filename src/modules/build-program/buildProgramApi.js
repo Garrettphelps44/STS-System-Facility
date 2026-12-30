@@ -57,7 +57,7 @@ export async function deleteProgram(id) {
 
 // ---------- program edits (0015) — see engine/edits.js ----------
 
-const EDIT_COLS = 'id, facility_id, program_id, athlete_id, day_index, week_from, week_to, block_index, row_index, original_ex, exercise, vol, tempo, removed, created_at'
+const EDIT_COLS = 'id, facility_id, program_id, athlete_id, day_index, week_from, week_to, block_index, row_index, original_ex, exercise, vol, tempo, removed, row_order, created_at'
 
 // athleteId undefined → every edit on the program (coach calendar).
 // athleteId set → the whole-program edits plus that athlete's own
@@ -137,9 +137,59 @@ export async function addDayExercise(facilityId, a, scope, { exercise, vol, temp
   return data
 }
 
-// Removes an added exercise on `week` only ('day') or from `week` on
-// ('forward'). A run that goes past this week is split around it.
-export async function removeDayExercise(edit, week, scope) {
+// The order of one block's exercises (0022). a = { programId, athleteId,
+// dayIndex, week, blockIndex, key } (key = engine/edits orderKey(block)).
+// `order` null = back to the order underneath.
+export async function saveProgramOrder(facilityId, a, scope, order) {
+  await clearSpot({ ...a, rowIndex: 0, originalEx: a.key }, scope)
+  if (!order) return
+  const { error } = await supabase.from('program_edits').insert({
+    facility_id: facilityId, program_id: a.programId, athlete_id: a.athleteId || null,
+    day_index: a.dayIndex, week_from: a.week, week_to: scope === 'day' ? a.week : null,
+    block_index: a.blockIndex, row_index: 0, original_ex: a.key, row_order: order,
+  })
+  if (error) throw error
+}
+
+// Every stored week range of one added exercise: ranges split off it keep
+// its created_at.
+function sameAdd(q, edit) {
+  q = q.eq('program_id', edit.program_id).eq('day_index', edit.day_index).eq('block_index', edit.block_index)
+    .eq('original_ex', edit.original_ex).eq('created_at', edit.created_at)
+  return edit.athlete_id ? q.eq('athlete_id', edit.athlete_id) : q.is('athlete_id', null)
+}
+
+// Takes an added exercise off (removed = true) or puts it back, on `week`
+// only ('day') or from `week` on ('forward'). It's marked, not deleted, so it
+// can be restored; the weeks it was added to don't change.
+export async function setAddedRemoved(edit, week, scope, removed) {
+  const { id, ...rest } = edit
+  const last = edit.week_to // null = through week 52
+  const insert = async (from, to, value) => {
+    const { error } = await supabase.from('program_edits').insert({ ...rest, week_from: from, week_to: to, removed: value })
+    if (error) throw error
+  }
+  const update = async (patch) => {
+    const { error } = await supabase.from('program_edits').update(patch).eq('id', id)
+    if (error) throw error
+  }
+  const startsHere = edit.week_from >= week
+  if (scope === 'forward') {
+    const { error } = await sameAdd(supabase.from('program_edits').update({ removed }), edit).gt('week_from', week)
+    if (error) throw error
+    if (startsHere) return update({ removed })
+    await insert(week, last, removed)
+    return update({ week_to: week - 1 })
+  }
+  if (week < 52 && (last == null || last > week)) await insert(week + 1, last, edit.removed)
+  if (startsHere) return update({ week_to: week, removed })
+  await insert(week, week, removed)
+  return update({ week_to: week - 1 })
+}
+
+// Takes an added exercise's row off `week` only ('day') or from `week` on
+// ('forward'), so a changed version can take its place.
+async function removeDayExercise(edit, week, scope) {
   const del = async () => {
     const { error } = await supabase.from('program_edits').delete().eq('id', edit.id)
     if (error) throw error
@@ -153,11 +203,7 @@ export async function removeDayExercise(edit, week, scope) {
   if (scope === 'forward') {
     // Later pieces of the same add (left by an earlier one-day removal)
     // go too — "from this week on" means all of them.
-    let later = supabase.from('program_edits').delete()
-      .eq('program_id', edit.program_id).eq('day_index', edit.day_index).eq('block_index', edit.block_index)
-      .eq('original_ex', edit.original_ex).eq('exercise', edit.exercise).gt('week_from', week).neq('id', edit.id)
-    later = edit.athlete_id ? later.eq('athlete_id', edit.athlete_id) : later.is('athlete_id', null)
-    const { error } = await later
+    const { error } = await sameAdd(supabase.from('program_edits').delete(), edit).gt('week_from', week).neq('id', edit.id)
     if (error) throw error
     return startsHere ? del() : update({ week_to: week - 1 })
   }

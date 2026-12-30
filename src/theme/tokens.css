@@ -882,6 +882,15 @@ th {
 .pe-table td { vertical-align: middle; }
 .pe-edit-cell { width: 1%; white-space: nowrap; text-align: right; }
 .pe-edit-btn { padding: 4px 9px; }
+/* Move up / down, stacked so the row stays narrow on a phone. */
+.pe-move { display: inline-flex; flex-direction: column; gap: 2px; margin-right: 6px; vertical-align: middle; }
+.pe-move button { width: 32px; height: 19px; padding: 0; line-height: 1; font-size: 10px; background: none; color: var(--white); border: 1px solid var(--border-visible); border-radius: 6px; cursor: pointer; }
+.pe-move button:disabled { opacity: 0.3; cursor: default; }
+.pe-order { border: 1px solid var(--green); border-radius: var(--radius); padding: 8px 8px 0; margin-top: 6px; }
+.pe-link { background: none; border: 0; padding: 6px 0; color: var(--muted); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.pe-removed { padding: 4px 0; }
+.pe-removed-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.pe-removed-line .sub { margin: 0; }
 .pe-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border: 1px solid var(--muted-2); border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); vertical-align: middle; }
 .pe-tag-athlete { border-color: var(--green); color: var(--green); }
 .pe-editor { padding: 10px 0 4px; }
@@ -893,7 +902,6 @@ th {
 .pe-fields .pe-num { flex: 1 1 80px; }
 .pe-fields .pe-load { flex: 2 1 120px; }
 .pe-fields .pe-num input, .pe-fields .pe-load input { width: 100%; min-width: 0; }
-.pe-struck { text-decoration: line-through; color: var(--muted); }
 .pe-ideas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 .pe-picker { position: relative; }
 .pe-picker input { width: 100%; }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './floorLogApi'
-import { programDays, resolveDaySession, isSectionIndex, isChangedRow, markChanged } from './floorEngine'
+import { programDays, resolveDaySession, isSectionIndex, isChangedRow, markChanged, arrange } from './floorEngine'
 import { Section } from './SectionList'
 import { ExerciseCard } from './ExerciseCard'
 import { BLOCKS, blockOf } from './blocks'
@@ -21,6 +21,7 @@ function groupLogs(rows) {
         target: r.target,
         prescribed: r.prescribed,
         purpose: r.purpose,
+        program_key: r.program_key,
         sets: [],
       })
     }
@@ -66,6 +67,9 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   const [ascOverride, setAscOverride] = useState(null)
   const [ctx, setCtx] = useState(null) // { offday, week, wd, code }
   const [slots, setSlots] = useState([])
+  // Exercises the program has taken off this day. Fixed when the session
+  // loads, so un-ticking a set can't make a card vanish under your finger.
+  const [hidden, setHidden] = useState(() => new Set())
   const [finishing, setFinishing] = useState(false)
   const [asking, setAsking] = useState(false) // Done is asking about unticked sets
   const [queue, setQueue] = useState({ state: 'saved', error: '' })
@@ -181,7 +185,9 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
       setAscOverride(sess.asc_override)
       setCtx(day)
       // Anything still waiting to save shows over what the database has.
-      setSlots(groupLogs(rows.map((r) => ({ ...r, ...saver.pendingFor(r.id) }))))
+      const loaded = groupLogs(rows.map((r) => ({ ...r, ...saver.pendingFor(r.id) })))
+      setSlots(loaded)
+      setHidden(arrange(loaded, day.plan).hidden)
       setTouched(!!sess.edited_at)
     } catch (err) {
       setError(err.message)
@@ -225,7 +231,10 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   const projectedNum = projected === '' || projected == null ? null : Number(projected)
   const over = projectedNum != null && !isNaN(projectedNum) && ascDisp > projectedNum
 
-  const slotsIn = (block) => slots.filter((s) => blockOf(s.exercise_index) === block)
+  // Shown in the program's order (read from the program each time, never
+  // stored here), without the ones it has taken off.
+  const visible = useMemo(() => arrange(slots, ctx?.plan || []).slots.filter((s) => !hidden.has(s.exercise_index)), [slots, ctx, hidden])
+  const slotsIn = (block) => visible.filter((s) => blockOf(s.exercise_index) === block)
   // Suggestions from the program, shown under the finisher exercises.
   const ideas = ctx && !ctx.custom && !ctx.offday ? ctx.finisher || [] : []
   // Numbered in order, skipping any the day doesn't have. Data is always 1.
@@ -235,7 +244,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   const anyLogged = (slot) => slot.sets.filter((set) => set.logged_at).length
   // Anything entered that replacing this session's exercises would clear.
   const hasEntries = touched || slots.some((s) => isChangedRow(s) || anyLogged(s))
-  const unticked = slots.filter((s) => s.exercise).flatMap((slot) => slot.sets.filter((set) => !set.logged_at).map((set) => ({ slot, set })))
+  const unticked = visible.filter((s) => s.exercise).flatMap((slot) => slot.sets.filter((set) => !set.logged_at).map((set) => ({ slot, set })))
   const status = busy ? 'saving' : queue.state
 
   // Every set change goes through here: on screen at once, then saved.
@@ -352,7 +361,8 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   }
 
   function handleAddExercise(block) {
-    const mine = slotsIn(block)
+    // Hidden ones still hold their numbers.
+    const mine = slots.filter((s) => blockOf(s.exercise_index) === block)
     const index = mine.length ? Math.max(...mine.map((s) => s.exercise_index)) + 1 : block.base
     setSection(block.key, true)
     setSection('x' + index, true)

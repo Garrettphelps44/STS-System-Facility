@@ -3,6 +3,7 @@ import { typeLabel } from './engine/session'
 import { EDITABLE_KINDS } from './engine/edits'
 import { NO_AMOUNT, formatAmount, parseAmount } from './engine/amount'
 import { PICKER_NAMES } from './engine/pickerNames'
+import { CORE4 } from './engine/pool'
 import { ExercisePicker } from './ExercisePicker'
 import { checkExercise } from './exercisesApi'
 import { UnsavedBar } from './UnsavedBar'
@@ -16,6 +17,7 @@ const ADDING = {
   cond: { start: { sets: '3' }, floor: ' (under Speed/Agility)' },
   finisher: { start: { sets: '1' }, floor: ' (under Finisher)' },
 }
+const CORE4_LABEL = Object.fromEntries(CORE4.map((c) => [c.anchor, c.label]))
 const SETS = /^\d+(\.\d+)?(\s*[–-]\s*\d+)?\+?$/
 
 // The four boxes as they'll be saved, or what's wrong with them.
@@ -41,7 +43,8 @@ function readAmount(boxes, kind, adding) {
 // Ported from reference/52weekprogram.html (modalHTML/sessionHTML,
 // lines 944-1024) — renders one resolved day's full session. When the program
 // is saved, every block can be changed: swap an exercise (same picker as Floor
-// Log), set its sets, reps and tempo, remove it (and put it back), or add one
+// Log), set its sets, reps and tempo, remove it (and put it back), move it
+// within its block, or add one
 // — for this day only or this day and every week after. The finisher starts
 // with ideas only; tapping one adds it. `level` is who the edit is for: null =
 // whole program, else an athlete (viewingName).
@@ -53,16 +56,40 @@ export function SessionModal({
   session, belowSession, dayName, dateLabel, weekNumber, onClose,
   canEdit = false, level = null, viewingName = '', onSaveRow, onResetRow,
   onRemoveRow, onRestoreRow, onAddExercise, onSaveAdded, onRemoveAdded,
+  onRestoreAdded, onSaveOrder, onResetOrder,
   custom = [], onAddNew, notice = '',
 }) {
-  const [editing, setEditing] = useState(null) // "block|row" or "block|add"
+  const [editing, setEditing] = useState(null) // "block|slotKey" or "block|add"
   const [idea, setIdea] = useState('') // the finisher idea being added
   const [dirty, setDirty] = useState(false) // the open editor has unsaved changes
   const [leaving, setLeaving] = useState(null) // what was asked for while dirty
+  const [moving, setMoving] = useState(null) // { block, keys }: an order not saved yet
+  const [showRemoved, setShowRemoved] = useState({}) // block -> true
   if (!session) return null
 
-  // Closing, or opening another row, would drop what was typed: ask first.
-  const leave = (go) => (dirty ? setLeaving({ go }) : go())
+  // Closing, or opening another row, would drop what was typed or moved: ask
+  // first.
+  const leave = (go) => (dirty || moving ? setLeaving({ go }) : go())
+
+  // Up (-1) / down (+1) past the next exercise still on the day. Removed ones
+  // keep their places.
+  function move(i, rows, slotKey, step) {
+    const keys = moving?.block === i ? [...moving.keys] : rows.map((r) => r.slotKey)
+    const on = keys.filter((k) => !rows.find((r) => r.slotKey === k)?.removed)
+    const other = on[on.indexOf(slotKey) + step]
+    if (other == null) return
+    const a = keys.indexOf(slotKey)
+    const b = keys.indexOf(other)
+    ;[keys[a], keys[b]] = [keys[b], keys[a]]
+    const saved = rows.every((r, n) => r.slotKey === keys[n])
+    setMoving(saved ? null : { block: i, keys })
+  }
+  // Moving in another block, or with a half-typed row open, asks first.
+  function tapMove(i, rows, slotKey, step) {
+    if (dirty || (moving && moving.block !== i)) return setLeaving({ go: () => move(i, rows, slotKey, step) })
+    setEditing(null)
+    move(i, rows, slotKey, step)
+  }
 
   // A row pinned back to exactly the plan underneath (a one-day "back to
   // plan" inside a longer edit) isn't shown as edited.
@@ -72,7 +99,6 @@ export function SessionModal({
     if (r.added) return <span className="pe-tag pe-tag-add">{level ? 'team add' : 'added'}</span>
     const marks = [r.exEdit, r.volEdit, r.removedEdit]
     const lv = marks.includes('athlete') ? 'athlete' : marks.find(Boolean)
-    if (r.removed) return <span className={lv === 'athlete' ? 'pe-tag pe-tag-athlete' : 'pe-tag'}>{lv === 'athlete' && viewingName ? `removed for ${viewingName}` : 'removed'}</span>
     if (!lv) return null
     if (lv === (level ? 'athlete' : 'program') && below && r.ex === below.ex && r.vol === below.vol) return null
     if (lv === 'athlete') return <span className="pe-tag pe-tag-athlete">{viewingName ? `for ${viewingName}` : 'athlete edit'}</span>
@@ -113,8 +139,16 @@ export function SessionModal({
         {session.blocks.map((b, i) => {
           const editableBlock = canEdit && EDITABLE_KINDS.includes(b.kind)
           const rows = b.rows || []
+          const pending = moving?.block === i
+          const ordered = pending ? moving.keys.map((k) => rows.find((r) => r.slotKey === k)).filter(Boolean) : rows
+          // Removed exercises are off the list; they wait under "Show removed".
+          const shown = ordered.filter((r) => !r.removed)
+          // (A team add taken off the team plan isn't an athlete's to restore.)
+          const removed = editableBlock ? rows.filter((r) => r.removed && !(r.added && r.added !== lvNow)) : []
           const addOpen = editing === `${i}|add`
           const openAdd = (name) => leave(() => { setIdea(name); setEditing(`${i}|add`) })
+          // The same exercise in the day underneath this level.
+          const belowOf = (r) => (!r.added && belowSession?.blocks[i]?.rows?.find((x) => x.slotKey === r.slotKey)) || r
           return (
             <div key={i} style={{ marginBottom: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, marginBottom: 6 }}>
@@ -129,23 +163,29 @@ export function SessionModal({
                   ))}
                 </div>
               ) : <p className="sub">Ideas: {b.ideas.join(' · ')}</p>)}
-              {(rows.length > 0 || editableBlock) && (
+              {(shown.length > 0 || editableBlock) && (
                 <table className="pe-table">
                   <tbody>
-                    {rows.map((r, j) => {
-                      const key = `${i}|${j}`
+                    {shown.map((r, j) => {
+                      const key = `${i}|${r.slotKey}`
                       // An added exercise can be changed at its own level only
                       // (a team add shows for an athlete, but isn't theirs).
+                      // Its place in the order is anyone's to change.
                       const editable = editableBlock && (!r.added || r.added === lvNow)
-                      const below = (!r.added && belowSession?.blocks[i]?.rows?.[j]) || r
-                      const struck = r.removed ? 'pe-struck' : undefined
+                      const below = belowOf(r)
                       return [
                         <tr key={key}>
-                          <td><span className={struck}>{r.purpose}</span></td>
-                          <td><span className={struck}>{r.ex}</span> {tagFor(r, below)}</td>
-                          <td style={r.prog && !r.removed ? { color: 'var(--green)' } : undefined}><span className={struck}>{r.vol}</span></td>
+                          <td>{(b.kind === 'warmup' && CORE4_LABEL[r.purpose]) || r.purpose}</td>
+                          <td>{r.ex} {tagFor(r, below)}</td>
+                          <td style={r.prog ? { color: 'var(--green)' } : undefined}>{r.vol}</td>
                           {canEdit && (
                             <td className="pe-edit-cell">
+                              {editableBlock && shown.length > 1 && (
+                                <span className="pe-move">
+                                  <button type="button" aria-label={`Move ${r.ex} up`} disabled={j === 0} onClick={() => tapMove(i, rows, r.slotKey, -1)}>▲</button>
+                                  <button type="button" aria-label={`Move ${r.ex} down`} disabled={j === shown.length - 1} onClick={() => tapMove(i, rows, r.slotKey, 1)}>▼</button>
+                                </span>
+                              )}
                               {editable && (
                                 <button
                                   className="btn ghost pe-edit-btn"
@@ -161,38 +201,27 @@ export function SessionModal({
                         editing === key && (
                           <tr key={key + '-edit'}>
                             <td colSpan={4}>
-                              {r.removed ? (
-                                <Restore
-                                  row={r}
-                                  below={below}
-                                  level={level}
-                                  onCancel={() => setEditing(null)}
-                                  onReset={async (scope) => { await onResetRow(r, below, scope); setEditing(null) }}
-                                  onRestore={async (scope) => { await onRestoreRow(r, below, scope); setEditing(null) }}
-                                />
-                              ) : (
-                                <RowEditor
-                                  mode={r.added ? 'added' : 'edit'}
-                                  row={r}
-                                  below={below}
-                                  level={level}
-                                  custom={custom}
-                                  onAddNew={onAddNew}
-                                  onDirty={setDirty}
-                                  onCancel={() => setEditing(null)}
-                                  onSave={async (next, scope, created) => {
-                                    if (r.added) await onSaveAdded(r, next, scope, created)
-                                    else await onSaveRow(r, below, next, scope, created)
-                                    setEditing(null)
-                                  }}
-                                  onReset={async (scope) => { await onResetRow(r, below, scope); setEditing(null) }}
-                                  onRemove={async (scope) => {
-                                    if (r.added) await onRemoveAdded(r, scope)
-                                    else await onRemoveRow(r, below, scope)
-                                    setEditing(null)
-                                  }}
-                                />
-                              )}
+                              <RowEditor
+                                mode={r.added ? 'added' : 'edit'}
+                                row={r}
+                                below={below}
+                                level={level}
+                                custom={custom}
+                                onAddNew={onAddNew}
+                                onDirty={setDirty}
+                                onCancel={() => setEditing(null)}
+                                onSave={async (next, scope, created) => {
+                                  if (r.added) await onSaveAdded(r, next, scope, created)
+                                  else await onSaveRow(r, below, next, scope, created)
+                                  setEditing(null)
+                                }}
+                                onReset={async (scope) => { await onResetRow(r, below, scope); setEditing(null) }}
+                                onRemove={async (scope) => {
+                                  if (r.added) await onRemoveAdded(r, scope)
+                                  else await onRemoveRow(r, below, scope)
+                                  setEditing(null)
+                                }}
+                              />
                             </td>
                           </tr>
                         ),
@@ -228,6 +257,29 @@ export function SessionModal({
                   </tbody>
                 </table>
               )}
+              {pending && (
+                <SaveOrder
+                  onSave={async (scope) => { await onSaveOrder(b, i, moving.keys, scope); setMoving(null) }}
+                  onCancel={() => setMoving(null)}
+                />
+              )}
+              {editableBlock && !pending && b.orderEdit === lvNow && shown.length > 1 && (
+                <ResetOrder level={level} onReset={(scope) => onResetOrder(b, i, scope)} />
+              )}
+              {removed.length > 0 && (
+                <>
+                  <button className="pe-link" type="button" aria-expanded={!!showRemoved[i]} onClick={() => setShowRemoved((cur) => ({ ...cur, [i]: !cur[i] }))}>
+                    {showRemoved[i] ? 'Hide' : 'Show'} removed ({removed.length})
+                  </button>
+                  {showRemoved[i] && removed.map((r) => (
+                    <Removed
+                      key={r.slotKey}
+                      row={r}
+                      onRestore={(scope) => (r.added ? onRestoreAdded(r, scope) : onRestoreRow(r, belowOf(r), scope))}
+                    />
+                  ))}
+                </>
+              )}
             </div>
           )
         })}
@@ -237,7 +289,7 @@ export function SessionModal({
         {leaving ? (
           <UnsavedBar
             onKeep={() => setLeaving(null)}
-            onDiscard={() => { const { go } = leaving; setLeaving(null); setDirty(false); setEditing(null); go() }}
+            onDiscard={() => { const { go } = leaving; setLeaving(null); setDirty(false); setEditing(null); setMoving(null); go() }}
           />
         ) : notice && (
           <p className="att-notice pe-sticky" role="status">✓ {notice}</p>
@@ -256,7 +308,7 @@ function useRun() {
     setError('')
     try { await fn() } catch (err) { setError(err.message); setBusy(false) }
   }
-  return { busy, error, setError, run }
+  return { busy, setBusy, error, setError, run }
 }
 
 function ScopeButtons({ label, busy, onPick }) {
@@ -269,23 +321,44 @@ function ScopeButtons({ label, busy, onPick }) {
   )
 }
 
-// A removed exercise: put it back. "Back to plan" clears this level's edit;
-// for an athlete whose team removed it, there's nothing of theirs to clear,
-// so it's added back for them.
-function Restore({ row, below, level, onCancel, onReset, onRestore }) {
+// The new order of a block, saved the way any other change is.
+function SaveOrder({ onSave, onCancel }) {
   const { busy, error, run } = useRun()
-  const teamRemoved = level && below.removed
   return (
-    <div className="pe-editor">
+    <div className="pe-order">
       {error && <p className="error-text" role="alert">{error}</p>}
-      <ScopeButtons
-        label={teamRemoved ? `Put ${row.ex} back for this athlete:` : `Back to plan — put ${below.ex} back:`}
-        busy={busy}
-        onPick={(scope) => run(() => (teamRemoved ? onRestore(scope) : onReset(scope)))}
-      />
+      <ScopeButtons label="Save new order:" busy={busy} onPick={(scope) => run(() => onSave(scope))} />
       <div className="pe-actions">
         <button className="btn ghost" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
+    </div>
+  )
+}
+
+function ResetOrder({ level, onReset }) {
+  const [open, setOpen] = useState(false)
+  const { busy, error, setBusy, run } = useRun()
+  return (
+    <div>
+      {error && <p className="error-text" role="alert">{error}</p>}
+      <button className="pe-link" type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>Reset order</button>
+      {open && <ScopeButtons label={`Back to the ${level ? 'team' : 'plan'} order:`} busy={busy} onPick={(scope) => run(async () => { await onReset(scope); setOpen(false); setBusy(false) })} />}
+    </div>
+  )
+}
+
+// One line under "Show removed": Restore asks which days, like removing did.
+function Removed({ row, onRestore }) {
+  const [asking, setAsking] = useState(false)
+  const { busy, error, run } = useRun()
+  return (
+    <div className="pe-removed">
+      {error && <p className="error-text" role="alert">{error}</p>}
+      <div className="pe-removed-line">
+        <span>{row.ex} <span className="sub">{row.vol}</span></span>
+        <button className="btn ghost pe-add-btn" type="button" aria-expanded={asking} onClick={() => setAsking((a) => !a)}>Restore</button>
+      </div>
+      {asking && <ScopeButtons label={`Restore ${row.ex}:`} busy={busy} onPick={(scope) => run(() => onRestore(scope))} />}
     </div>
   )
 }

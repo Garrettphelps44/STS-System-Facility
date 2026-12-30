@@ -115,11 +115,13 @@ export const POOL = {
   ],
 }
 
+// `anchor` is what saved warm-up edits and Floor Log rows are matched on, so it
+// stays; `label` is what the program popup shows.
 export const CORE4 = [
-  { anchor: 'Walking Hip Airplane', sub: ['Adductor Rolling', '90/90 Over Back Knee', 'Figure 4 Stretch', 'Pigeon Pose', 'Cobra Pose', 'Half Kneeling Lateral Lunge'] },
-  { anchor: 'Lat Pullover', sub: ['Side Lying Banded ER', '90/90 Banded ER', 'Downward Dog', 'KB Waiter Carries', 'Cat/Cow', 'Foam Roller Extensions'] },
-  { anchor: 'Dips', sub: ['Banded Shoulder IR', '90/90 Shoulder IR', 'Knee Bent Dips', 'Crab Pose', 'Straight Leg Raise Ups'] },
-  { anchor: 'Standing Windmill', sub: ['Thread the Needle', 'Open Books', '90/90 Thoracic Rotation', 'Frog Pose with Rotation', 'MB Rotation'] },
+  { anchor: 'Walking Hip Airplane', label: 'Hip', sub: ['Adductor Rolling', '90/90 Over Back Knee', 'Figure 4 Stretch', 'Pigeon Pose', 'Cobra Pose', 'Half Kneeling Lateral Lunge'] },
+  { anchor: 'Lat Pullover', label: 'Thoracic Extension', sub: ['Side Lying Banded ER', '90/90 Banded ER', 'Downward Dog', 'KB Waiter Carries', 'Cat/Cow', 'Foam Roller Extensions'] },
+  { anchor: 'Dips', label: 'Shoulder', sub: ['Banded Shoulder IR', '90/90 Shoulder IR', 'Knee Bent Dips', 'Crab Pose', 'Straight Leg Raise Ups'] },
+  { anchor: 'Standing Windmill', label: 'Rotation', sub: ['Thread the Needle', 'Open Books', '90/90 Thoracic Rotation', 'Frog Pose with Rotation', 'MB Rotation'] },
 ]
 
 export const CONDITIONING = [

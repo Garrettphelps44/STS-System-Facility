@@ -25,6 +25,49 @@ export const isChangedRow = (row) => String(row?.purpose || '').endsWith(CHANGED
 export const purposeLabel = (purpose) => String(purpose || '').replace(CHANGED, '')
 export const markChanged = (purpose) => purposeLabel(purpose) + CHANGED
 
+// Which plan exercise each logged one is: by its tag, else (days opened before
+// tags, or a program since changed) by name, then by its place's purpose.
+// `plan` is resolveDaySession().plan. Returns exercise_index -> plan position.
+export function matchPlan(slots, plan) {
+  const found = new Map()
+  const used = new Set()
+  const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase()
+  const pass = (test) => slots.forEach((s) => {
+    if (found.has(s.exercise_index) || !s.prescribed) return
+    const at = plan.findIndex((p, i) => !used.has(i) && p.base === rangeBase(s.exercise_index) && test(s, p))
+    if (at >= 0) { found.set(s.exercise_index, at); used.add(at) }
+  })
+  const purposeIs = (s, p) => purposeLabel(s.purpose) === p.purpose
+  pass((s, p) => s.program_key === p.programKey && (same(s.prescribed, p.name) || purposeIs(s, p)))
+  pass((s, p) => same(s.prescribed, p.name) && purposeIs(s, p))
+  pass((s, p) => same(s.prescribed, p.name))
+  pass((s, p) => p.purpose !== 'Added' && purposeIs(s, p))
+  return found
+}
+
+// A day's exercises in the program's order, and which the program has taken
+// off (`hidden`). Nothing stored is moved or changed. One with a ticked set is
+// never hidden; one added on Floor Log goes after the program's.
+export function arrange(slots, plan) {
+  const found = matchPlan(slots, plan)
+  const last = {}
+  const place = new Map()
+  const hidden = new Set()
+  ;[...slots].sort((a, b) => a.exercise_index - b.exercise_index).forEach((s) => {
+    const base = rangeBase(s.exercise_index)
+    const at = found.get(s.exercise_index)
+    if (at != null) {
+      last[base] = at
+      place.set(s.exercise_index, at)
+      if (plan[at].removed && !s.sets.some((set) => set.logged_at)) hidden.add(s.exercise_index)
+    } else {
+      // A program exercise no longer in the plan stays where it was.
+      place.set(s.exercise_index, s.prescribed ? (last[base] ?? -1) + 0.5 : Number.MAX_SAFE_INTEGER)
+    }
+  })
+  return { slots: [...slots].sort((a, b) => place.get(a.exercise_index) - place.get(b.exercise_index) || a.exercise_index - b.exercise_index), hidden }
+}
+
 // Ported from reference/reference:Index.html (setsRepsFrom, ~line 3118).
 // Assessment reads its movements' doses with it.
 export function setsRepsFrom(vol) {
@@ -94,7 +137,7 @@ export function weekOfDate(program, dateISO) {
 // `edits` (program_edits rows) + `athleteId` lay the coach's calendar edits
 // over the generated day — whole-program ones, then that athlete's own.
 export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits = null, athleteId = null) {
-  if (!program || !program.start_date) return { offday: true, prescribed: [], sections: [], finisher: [], defaultDayIndex: null }
+  if (!program || !program.start_date) return { offday: true, prescribed: [], sections: [], finisher: [], plan: [], defaultDayIndex: null }
   const days = (program.constraints || {}).days || {}
   const activeDayNames = DAYS.filter((d) => days[d])
   const hit = buildCalMap(program.start_date, days)[dateISO]
@@ -102,18 +145,20 @@ export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits
   const dayIndex = chosenDayIndex != null && chosenDayIndex < activeDayNames.length ? chosenDayIndex : defaultDayIndex
   const week = hit ? hit.week : weekOfDate(program, dateISO)
   if (dayIndex == null || week == null) {
-    return { offday: true, prescribed: [], sections: [], finisher: [], week, defaultDayIndex, trainingDays: activeDayNames.length }
+    return { offday: true, prescribed: [], sections: [], finisher: [], plan: [], week, defaultDayIndex, trainingDays: activeDayNames.length }
   }
 
   const wd = activeDayNames[dayIndex]
   const cx = contextFor(program)
   const generated = resolveSession(week, dayIndex, days[wd], cx)
-  const sess = edits?.length ? applyEdits(generated, edits, { dayIndex, athleteId }) : generated
+  const sess = applyEdits(generated, edits || [], { dayIndex, athleteId })
 
   // `prescribed` = the lift rows; `sections` = warm-up, coordination, speed
   // and finisher rows — everything Build Program shows for the day. A lift that isn't in the exercise database
   // (some of the program's own, or a facility's) keeps its name, with no
-  // coefficient. Exercises the coach removed from the day are left out.
+  // coefficient. Exercises the coach removed from the day are left out, but
+  // stay in `plan` — every row in the program's order.
+  const plan = []
   const prescribed = []
   const sections = []
   const next = { ...SECTION_BASE }
@@ -122,19 +167,20 @@ export function resolveDaySession(program, dateISO, chosenDayIndex = null, edits
     if (b.kind === 'finisher') finisher = b.ideas || []
     // (The finisher has rows only once edits are laid over it.)
     ;(b.rows || []).forEach((row) => {
+      plan.push({ programKey: row.programKey, base: b.kind === 'lift' ? 0 : SECTION_BASE[b.kind], name: row.ex, purpose: row.purpose, removed: !!row.removed })
       if (row.removed) return
       const amount = row.amount || parseAmount(row.vol)
       if (b.kind !== 'lift') {
         const target = coreAmount(amount) || amount.note
-        sections.push({ index: next[b.kind]++, exercise: row.ex, target, prescribed: row.ex, purpose: row.purpose, ...doseOf(amount) })
+        sections.push({ index: next[b.kind]++, exercise: row.ex, target, prescribed: row.ex, purpose: row.purpose, program_key: row.programKey, ...doseOf(amount) })
         return
       }
       const exercise = row.wkKey || wkMatch(row.ex) || row.ex
       // Sets x reps when there is one, else the plan's own words.
       const target = amount.sets && amount.reps ? coreAmount(amount) : String(row.vol).split(' ')[0]
-      prescribed.push({ exercise, target, prescribed: row.ex, purpose: row.purpose, ...doseOf(amount) })
+      prescribed.push({ exercise, target, prescribed: row.ex, purpose: row.purpose, program_key: row.programKey, ...doseOf(amount) })
     })
   })
 
-  return { offday: false, week, wd, dayIndex, defaultDayIndex, trainingDays: activeDayNames.length, code: sess.code, prescribed, sections, finisher }
+  return { offday: false, week, wd, dayIndex, defaultDayIndex, trainingDays: activeDayNames.length, code: sess.code, prescribed, sections, finisher, plan }
 }

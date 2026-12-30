@@ -18,6 +18,11 @@
 // (row.purpose, e.g. "Walking Hip Airplane" or "Tennis Ball") instead of
 // the drill's name — that's what lets "every week after" hold for them.
 //
+// The order of a block's exercises is an edit of its own (0022, row_order),
+// with original_ex = "~" + the block's label. It lists slots, not exercise
+// names, so "every week after" holds while drills rotate. Exercises it
+// doesn't list (added later) follow at the end.
+//
 // `vol` on an edit is sets x reps plus any load note; tempo has its own
 // column (null = keep the one underneath, '' = none). Edits saved before
 // 0020 may carry a tempo code inside vol, which is read out of it.
@@ -36,6 +41,20 @@ export const matchKey = (block, row) => (ROTATING_KINDS.includes(block.kind) ? r
 // old name so exercises already added to them still show.)
 export const addKey = (block) => '+' + block.label.replace(/^Speed\/Agility/, 'Conditioning')
 export const isAdd = (e) => String(e.original_ex || '').startsWith('+')
+export const orderKey = (block) => '~' + addKey(block).slice(1)
+// A row's place in an order: a plan row by its slot, an added one by when it
+// was added (which survives being split into week ranges).
+const slotKeyOf = (row) => (row.added ? 'a' + row.edit.created_at : 'r' + row.rowIndex)
+
+export function inOrder(rows, order) {
+  const at = new Map(order.map((key, i) => [key, i]))
+  return [...rows].sort((a, b) => (at.get(a.slotKey) ?? order.length) - (at.get(b.slotKey) ?? order.length))
+}
+
+// The order edits at one level that cover this block and day, winner first.
+export function ordersAt(edits, spot) {
+  return addsAt(edits, spot).filter((e) => e.row_order).sort(rank)
+}
 
 export const exDisplay = (name) => (name ? name.charAt(0).toUpperCase() + name.slice(1) : '')
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
@@ -118,6 +137,7 @@ function addedRows(b, blockIndex, edits, { week, dayIndex, athleteId }) {
       blockIndex,
       added: level,
       edit: e,
+      removed: e.removed === true,
     }
   }))
 }
@@ -132,6 +152,11 @@ function addedRows(b, blockIndex, edits, { week, dayIndex, athleteId }) {
 //   exEdit / volEdit / removedEdit — 'program' | 'athlete' when that was changed
 //   removed   — true when the coach took it off the day (kept in the list so
 //               the calendar can offer it back; Floor Log skips it)
+//   slotKey / programKey — its place in an order, and the tag Floor Log
+//               keeps on the sets logged for it
+//   natural   — where it falls with no saved order
+// Rows come back in the saved order; `orderEdit` on a block is the level
+// ('program' | 'athlete') whose order is showing.
 // `athleteId` null = whole-program view (athlete edits ignored).
 export function applyEdits(session, edits, { dayIndex, athleteId = null }) {
   if (!session) return session
@@ -149,7 +174,15 @@ export function applyEdits(session, edits, { dayIndex, athleteId = null }) {
         if (athleteId) row = applyLevel(row, editsAt(edits, { ...spot, athleteId }), 'athlete')
         return row
       })
-      return { ...b, rows: rows.concat(addedRows(b, blockIndex, edits || [], { week, dayIndex, athleteId })) }
+      let all = rows.concat(addedRows(b, blockIndex, edits || [], { week, dayIndex, athleteId }))
+        .map((r, natural) => ({ ...r, natural, slotKey: slotKeyOf(r), programKey: `${blockIndex}:${slotKeyOf(r)}` }))
+      let orderEdit = null
+      const levels = [[null, 'program'], ...(athleteId ? [[athleteId, 'athlete']] : [])]
+      for (const [id, level] of levels) {
+        const [found] = ordersAt(edits, { week, dayIndex, blockIndex, key: orderKey(b), athleteId: id })
+        if (found) { all = inOrder(all, found.row_order); orderEdit = level }
+      }
+      return { ...b, rows: all, orderEdit }
     }),
   }
 }

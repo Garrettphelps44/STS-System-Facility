@@ -1,8 +1,8 @@
 import { supabase } from '../../lib/supabase'
 import { fetchAllRows } from '../../lib/fetchAllRows'
-import { SECTION_BASE, isChangedRow, isSectionIndex, purposeLabel, rangeBase, rangeEnd, resolveDaySession } from './floorEngine'
+import { SECTION_BASE, isChangedRow, isSectionIndex, matchPlan, purposeLabel, rangeBase, rangeEnd, resolveDaySession } from './floorEngine'
 
-const LOG_COLS = 'id, exercise_index, exercise, target, prescribed, purpose, set_index, weight, reps, tempo, time_sec, distance, distance_unit, value, logged_at'
+const LOG_COLS = 'id, exercise_index, exercise, target, prescribed, purpose, set_index, weight, reps, tempo, time_sec, distance, distance_unit, value, logged_at, program_key'
 
 // logged_at (a set) and edited_at (a day) mean a person did something —
 // auto-fill never sets them, and a day with either is never re-seeded (0019).
@@ -106,6 +106,7 @@ const setRow = (facilityId, sessionId, athleteId, slot, setIndex, values) => ({
   target: slot.target ?? null,
   prescribed: slot.prescribed ?? null,
   purpose: slot.purpose ?? null,
+  program_key: slot.program_key ?? null,
   set_index: setIndex,
   weight: values.weight ?? null,
   reps: values.reps ?? null,
@@ -142,7 +143,11 @@ export async function topUpSets(facilityId, sessionId, athleteId, prescribed, ro
   const extra = []
   const fills = []
   prescribed.forEach((p, i) => {
-    const mine = rows.filter((r) => r.exercise_index === (p.index ?? i))
+    let mine = rows.filter((r) => r.exercise_index === (p.index ?? i))
+    // Reordered since the day was opened: find it by name.
+    if (mine[0]?.prescribed !== p.prescribed) {
+      mine = rows.filter((r) => rangeBase(r.exercise_index) === rangeBase(p.index ?? i) && r.prescribed === p.prescribed && purposeLabel(r.purpose) === p.purpose)
+    }
     const [first] = mine
     if (mine.length !== 1 || first.set_index !== 0 || first.prescribed !== p.prescribed || first.exercise !== p.exercise) return
     for (let n = 1; n < (p.setCount || 1); n++) extra.push(setRow(facilityId, sessionId, athleteId, first, n, { ...p, weight: first.weight }))
@@ -265,13 +270,13 @@ export async function switchSessionDay(sessionId, dayIndex) {
   if (error) throw error
 }
 
-// A newly added exercise ("+ Add exercise" on the program calendar) also goes
-// on the days already started, from today on — at the end of its section.
-// It only ever inserts: nothing on the day is changed or removed. Days not
-// started yet, and days resetUnloggedSessions just cleared, pick it up when
-// they're seeded, so run this after that. `edit` is the new program_edits
-// row. Returns the athlete ids whose day got it.
-export async function appendAddedExercise(facilityId, athleteIds, program, edit) {
+// Puts one program exercise on days already started, from today on — at the
+// end of its section. It only ever inserts: nothing on a day is changed or
+// removed. Days not started yet, and days resetUnloggedSessions just cleared,
+// pick it up when they're seeded, so run these after that. `pick(session,
+// rows)` returns the resolved row to add, or nothing. Returns the athlete ids
+// whose day got it.
+async function appendToStarted(facilityId, athleteIds, pick) {
   if (!athleteIds.length) return []
   const { data: sessions, error } = await supabase
     .from('floor_sessions')
@@ -282,33 +287,54 @@ export async function appendAddedExercise(facilityId, athleteIds, program, edit)
   if (!sessions.length) return []
   const logs = await fetchAllRows(() => supabase
     .from('floor_logs')
-    .select('session_id, exercise_index, prescribed, purpose')
+    .select('session_id, exercise_index, prescribed, purpose, program_key')
     .in('session_id', sessions.map((s) => s.id))
     .order('id'))
 
   const got = new Set()
   for (const s of sessions) {
-    const rows = logs.filter((l) => l.session_id === s.id)
+    const rows = logs.filter((l) => l.session_id === s.id).sort((a, b) => a.exercise_index - b.exercise_index)
     if (!rows.length && !s.edited_at) continue // not started
     if (rows.length && rows.every((r) => r.prescribed == null)) continue // the athlete's own session
-    // Resolving with only the new edit gives the row it adds to this day, if any.
-    const day = resolveDaySession(program, s.date, s.day_index, [edit], s.athlete_id)
-    const lift = day.prescribed.find((p) => p.purpose === 'Added')
-    const row = lift || day.sections.find((p) => p.purpose === 'Added')
+    const row = pick(s, rows)
     if (!row) continue
+    const lift = row.index == null
     // A day with no warm-up/speed rows at all gets every one, this included,
     // the next time it's opened.
     if (!lift && !s.edited_at && !rows.some((r) => isSectionIndex(r.exercise_index))) continue
     const base = lift ? 0 : rangeBase(row.index)
     const end = rangeEnd(base)
     const mine = rows.filter((r) => r.exercise_index >= base && r.exercise_index < end)
-    const name = String(row.prescribed).toLowerCase()
-    if (mine.some((r) => purposeLabel(r.purpose) === 'Added' && String(r.prescribed).toLowerCase() === name)) continue
     const index = mine.length ? Math.max(...mine.map((r) => r.exercise_index)) + 1 : base
     await seedExercises(facilityId, s.id, s.athlete_id, [{ ...row, index }])
     got.add(s.athlete_id)
   }
   return [...got]
+}
+
+// A newly added exercise ("+ Add exercise" on the program calendar). `edit` is
+// the new program_edits row.
+export async function appendAddedExercise(facilityId, athleteIds, program, edit) {
+  return appendToStarted(facilityId, athleteIds, (s, rows) => {
+    // Resolving with only the new edit gives the row it adds to this day, if any.
+    const day = resolveDaySession(program, s.date, s.day_index, [edit], s.athlete_id)
+    const row = [...day.prescribed, ...day.sections].find((p) => p.purpose === 'Added')
+    if (!row) return null
+    const name = String(row.prescribed).toLowerCase()
+    return rows.some((r) => purposeLabel(r.purpose) === 'Added' && String(r.prescribed).toLowerCase() === name) ? null : row
+  })
+}
+
+// "Restore" on the program calendar: a day opened while the exercise was off
+// doesn't have it. `edits` are the program's edits after the restore.
+export async function appendRestoredExercise(facilityId, athleteIds, program, edits, { programKey, dayIndex, week, scope }) {
+  return appendToStarted(facilityId, athleteIds, (s, rows) => {
+    const day = resolveDaySession(program, s.date, s.day_index, edits, s.athlete_id)
+    if (day.offday || day.dayIndex !== dayIndex || day.week < week || (scope === 'day' && day.week !== week)) return null
+    const at = day.plan.findIndex((p) => p.programKey === programKey)
+    if (at < 0 || day.plan[at].removed || [...matchPlan(rows, day.plan).values()].includes(at)) return null
+    return [...day.prescribed, ...day.sections].find((p) => p.program_key === programKey)
+  })
 }
 
 // After a program change made outside Floor Log (Attendance, or an edit

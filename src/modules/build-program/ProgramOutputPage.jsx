@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { SYS } from './engine/systems'
 import { resolveSession } from './engine/session'
-import { addKey, applyEdits, editsAt, exDisplay } from './engine/edits'
+import { addKey, applyEdits, editsAt, exDisplay, inOrder, orderKey, ordersAt } from './engine/edits'
 import { formatAmount } from './engine/amount'
 import * as api from './buildProgramApi'
 import * as exercisesApi from './exercisesApi'
@@ -119,8 +119,9 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
   // not logged yet so they pick it up (logged days are never touched).
   // The change is already saved by the time this runs, so a failure here is
   // reported in the notice rather than as "not saved". `added` is the new
-  // edit when an exercise was added: that also goes on days already started.
-  async function afterEdit(scope, message, created = false, added = null) {
+  // edit when an exercise was added, `restored` the programKey of one put back:
+  // those also go on days already started.
+  async function afterEdit(scope, message, { created = false, added = null, restored = null } = {}) {
     await refreshEdits()
     const from = openDateKey > todayKey() ? openDateKey : todayKey()
     const ids = viewAthlete ? [viewAthlete.id] : onProgram.map((a) => a.id)
@@ -132,11 +133,15 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
         ;({ kept } = await floorLogApi.resetUnloggedSessions(ids, from, scope === 'day' ? openDateKey : null))
       }
       if (added) appended = await floorLogApi.appendAddedExercise(facilityId, ids, await api.fetchProgram(draft.id), added)
+      if (restored) {
+        const [program, latest] = await Promise.all([api.fetchProgram(draft.id), api.fetchProgramEdits(draft.id)])
+        appended = await floorLogApi.appendRestoredExercise(facilityId, ids, program, latest, { programKey: restored, dayIndex: openInfo.di, week: openInfo.week, scope })
+      }
     } catch (err) {
       stale = ` Saved, but Floor Log days already opened couldn't be refreshed (${err.message}).`
     }
     const namesOf = (list) => list.map((id) => roster.find((a) => a.id === id)?.name).filter(Boolean).join(', ')
-    const floor = added
+    const floor = added || restored
       ? appended.length ? ` Also put on the days already started for ${namesOf(appended)} — nothing logged was changed.` : ''
       : kept.length ? ` Already logged or changed in Floor Log: ${namesOf(kept)} — what's there stays; the change shows on their next untouched day.` : ''
     setEditNotice(message + (created ? ' Also added to your exercise list.' : '') + stale + floor)
@@ -163,7 +168,7 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
     if (Object.values(change).every((v) => v == null)) return handleResetRow(row, below, scope)
     await api.saveProgramEdit(facilityId, spotFor(row), scope, change)
     const name = change.exercise ? exDisplay(change.exercise) : below.ex
-    await afterEdit(scope, `${dayLabel()}: saved ${name} · ${amountText(next)}${whoText()} (${scopeText(scope)}).`, created)
+    await afterEdit(scope, `${dayLabel()}: saved ${name} · ${amountText(next)}${whoText()} (${scopeText(scope)}).`, { created })
   }
 
   // Takes a generated exercise off the day. Any swap or amount already on it
@@ -173,10 +178,49 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
     await afterEdit(scope, `${dayLabel()}: removed ${row.ex}${whoText()} (${scopeText(scope)}).`)
   }
 
-  // For an athlete: put back an exercise the whole program has removed.
+  // Puts a removed exercise back as it was — for an athlete, also one the
+  // whole program has removed.
   async function handleRestoreRow(row, below, scope) {
-    await api.saveProgramEdit(facilityId, spotFor(row), scope, changeFrom(below, asShown(row), false))
-    await afterEdit(scope, `${dayLabel()}: put back ${row.ex}${whoText()} (${scopeText(scope)}).`)
+    const spot = spotFor(row)
+    const change = changeFrom(below, asShown(row), false)
+    // A longer removal still covers this week: this day has to say otherwise.
+    if (scope === 'day' && editsAt(edits, spot).some((e) => e.removed && !(e.week_from === spot.week && e.week_to === spot.week))) change.removed = false
+    await api.saveProgramEdit(facilityId, spot, scope, change)
+    await afterEdit(scope, `${dayLabel()}: put back ${row.ex}${whoText()} (${scopeText(scope)}).`, { restored: row.programKey })
+  }
+
+  async function handleRestoreAdded(row, scope) {
+    await api.setAddedRemoved(row.edit, openInfo.week, scope, false)
+    await afterEdit(scope, `${dayLabel()}: put back ${row.ex}${whoText()} (${scopeText(scope)}).`, { restored: row.programKey })
+  }
+
+  // ---------- order ----------
+  // Only the program's order changes: Floor Log reads it from there, so
+  // nothing on a Floor Log day is rewritten.
+  function orderSpot(block, blockIndex) {
+    return { programId: draft.id, athleteId: viewAthlete?.id || null, dayIndex: openInfo.di, week: openInfo.week, blockIndex, key: orderKey(block) }
+  }
+  // The order underneath this level, as slot keys.
+  const belowOrder = (blockIndex) => (belowSession.blocks[blockIndex].rows || []).map((r) => r.slotKey)
+
+  async function handleResetOrder(block, blockIndex, scope) {
+    const spot = orderSpot(block, blockIndex)
+    // A longer order still covering this week: pin this one day to the plan's.
+    const stillCovered = scope === 'day' && ordersAt(edits, spot).some((e) => !(e.week_from === spot.week && e.week_to === spot.week))
+    await api.saveProgramOrder(facilityId, spot, scope, stillCovered ? belowOrder(blockIndex) : null)
+    await refreshEdits()
+    setEditNotice(`${dayLabel()}: ${block.label} back to the ${viewAthlete ? 'team' : 'plan'} order${whoText()} (${scopeText(scope)}).`)
+  }
+
+  // `keys` — every slot in the block, removed ones included, in the new order.
+  async function handleSaveOrder(block, blockIndex, keys, scope) {
+    // What the block would show without an order at this level. Added ones
+    // aren't in the order underneath, so they start from where they were added.
+    const planned = inOrder([...block.rows].sort((a, b) => a.natural - b.natural), belowOrder(blockIndex)).map((r) => r.slotKey)
+    if (planned.join() === keys.join()) return handleResetOrder(block, blockIndex, scope)
+    await api.saveProgramOrder(facilityId, orderSpot(block, blockIndex), scope, keys)
+    await refreshEdits()
+    setEditNotice(`${dayLabel()}: saved the ${block.label} order${whoText()} (${scopeText(scope)}).`)
   }
 
   async function handleAddExercise(block, blockIndex, next, scope, created) {
@@ -184,16 +228,16 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
       programId: draft.id, athleteId: viewAthlete?.id || null, dayIndex: openInfo.di, week: openInfo.week,
       blockIndex, key: addKey(block),
     }, scope, { exercise: next.exercise, vol: volOf(next), tempo: next.tempo || null })
-    await afterEdit(scope, `${dayLabel()}: added ${exDisplay(next.exercise)} · ${amountText(next)} to ${block.label}${whoText()} (${scopeText(scope)}).`, created, added)
+    await afterEdit(scope, `${dayLabel()}: added ${exDisplay(next.exercise)} · ${amountText(next)} to ${block.label}${whoText()} (${scopeText(scope)}).`, { created, added })
   }
 
   async function handleSaveAdded(row, next, scope, created) {
     await api.changeDayExercise(row.edit, openInfo.week, scope, { exercise: next.exercise, vol: volOf(next), tempo: next.tempo || null })
-    await afterEdit(scope, `${dayLabel()}: saved ${exDisplay(next.exercise)} · ${amountText(next)}${whoText()} (${scopeText(scope)}).`, created)
+    await afterEdit(scope, `${dayLabel()}: saved ${exDisplay(next.exercise)} · ${amountText(next)}${whoText()} (${scopeText(scope)}).`, { created })
   }
 
   async function handleRemoveAdded(row, scope) {
-    await api.removeDayExercise(row.edit, openInfo.week, scope)
+    await api.setAddedRemoved(row.edit, openInfo.week, scope, true)
     await afterEdit(scope, `${dayLabel()}: removed ${row.ex}${whoText()} (${scopeText(scope)}).`)
   }
 
@@ -377,6 +421,9 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
           onResetRow={handleResetRow}
           onRemoveRow={handleRemoveRow}
           onRestoreRow={handleRestoreRow}
+          onRestoreAdded={handleRestoreAdded}
+          onSaveOrder={handleSaveOrder}
+          onResetOrder={handleResetOrder}
           onAddExercise={handleAddExercise}
           onSaveAdded={handleSaveAdded}
           onRemoveAdded={handleRemoveAdded}
