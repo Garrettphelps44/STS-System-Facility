@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './floorLogApi'
-import { programDays, resolveDaySession, isSectionIndex, isChangedRow, markChanged, arrange } from './floorEngine'
+import { programDays, resolveDaySession, isSectionIndex, isChangedRow, markChanged, arrange, countedReps } from './floorEngine'
 import { Section } from './SectionList'
 import { ExerciseCard } from './ExerciseCard'
 import { BLOCKS, blockOf } from './blocks'
@@ -50,7 +50,7 @@ const todayISO = () => {
 }
 
 // What a set holds, for checking the database against the screen.
-const SET_FIELDS = ['weight', 'reps', 'tempo', 'time_sec', 'distance', 'distance_unit', 'value']
+const SET_FIELDS = ['weight', 'reps', 'each_side', 'tempo', 'time_sec', 'distance', 'distance_unit', 'value']
 const sameValue = (a, b) => (a ?? null) === (b ?? null) || (a != null && b != null && Number(a) === Number(b))
 const sameSet = (a, b) => !!a.logged_at === !!b.logged_at && SET_FIELDS.every((f) => sameValue(a[f], b[f]))
 
@@ -257,7 +257,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
   // A lift's score, only for a logged set. Other blocks never write one.
   function valueOf(slot, set, name = slot.exercise) {
     if (isSectionIndex(slot.exercise_index) || !name || !set.logged_at) return null
-    return wkValue(name, athlete.height_feet, athlete.height_inches, set.set_index + 1, set.weight, set.reps, set.tempo)
+    return wkValue(name, athlete.height_feet, athlete.height_inches, set.set_index + 1, set.weight, countedReps(set), set.tempo)
   }
 
   const logPatch = (slot, set) => {
@@ -281,6 +281,13 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
       ...(field === 'distance' ? { distance_unit: set.distance_unit || 'yd' } : {}),
       value: valueOf(slot, { ...set, [field]: value }),
     })
+    protectDay()
+  }
+
+  // "Each side" is for the whole exercise: every set's reps are per side.
+  function handleToggleEach(slot) {
+    const each_side = !slot.sets.every((s) => s.each_side)
+    slot.sets.forEach((set) => patchSet(set.id, { each_side, value: valueOf(slot, { ...set, each_side }) }))
     protectDay()
   }
 
@@ -640,6 +647,7 @@ export function FloorLogSession({ facilityId, athlete, program, edits = null, cu
                 onAddNew={onAddNewExercise ? (name) => handlePick(slot, name, true) : null}
                 onRemove={() => handleRemove(slot)}
                 onAddSet={() => handleAddSet(slot)}
+                onToggleEach={() => handleToggleEach(slot)}
                 onRemoveSet={() => handleRemoveSet(slot)}
                 onField={(set, field, raw) => handleField(slot, set, field, raw)}
                 onToggleSet={(set) => handleToggleSet(slot, set)}

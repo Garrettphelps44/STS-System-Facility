@@ -75,12 +75,8 @@ export function ProgramOutputPage({ facilityId, draft, programs, onLoadProgram, 
     return saved
   }
 
-  // Athletes on this program: their own program, or the facility default
-  // (newest) when they have none — the same rule Floor Log uses.
-  const onProgram = useMemo(() => {
-    const def = programs[0]?.id
-    return roster.filter((a) => (a.program_id && programs.some((p) => p.id === a.program_id) ? a.program_id : def) === draft.id)
-  }, [roster, programs, draft.id])
+  // Athletes a coach has put on this program — the same rule Floor Log uses.
+  const onProgram = useMemo(() => roster.filter((a) => a.program_id === draft.id), [roster, draft.id])
   const viewAthlete = onProgram.find((a) => a.id === viewAthleteId) || null
 
   const sys = SYS[draft.system] || SYS.sts

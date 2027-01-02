@@ -1,6 +1,7 @@
 // A Floor Log day's PSC, from the athlete's Assessment. One place for the
 // math so the first-open auto-fill, the ↻ button and a re-test from the
 // Assessment tab can never disagree.
+import { athleteProgramId } from '../build-program/athleteProgram'
 import { supabase } from '../../lib/supabase'
 import * as api from './floorLogApi'
 import * as assessmentApi from '../assessment/assessmentApi'
@@ -46,10 +47,9 @@ export async function refreshAthleteDayPSCs(facilityId, athlete, fromDate = mond
   if (error) throw error
   if (!sessions.length) return 0
 
-  // The athlete's own program, else the facility default (newest) — same
-  // rule Floor Log uses.
+  // The program the coach set — no program, nothing to work out.
   const programs = await buildProgramApi.fetchPrograms(facilityId)
-  const programId = programs.some((p) => p.id === athlete.program_id) ? athlete.program_id : programs[0]?.id
+  const programId = athleteProgramId(athlete, programs)
   if (!programId) return 0
   const [program, assessment, history, { data: logs, error: logErr }] = await Promise.all([
     buildProgramApi.fetchProgram(programId),

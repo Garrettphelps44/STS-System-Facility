@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import * as api from './trackerApi'
 import * as attendanceApi from '../attendance/attendanceApi'
+import { fetchPrograms } from '../build-program/buildProgramApi'
+import { NEW_TEAM } from './teamChoice'
 import { Roster } from './Roster'
 import { TestDatabase } from './TestDatabase'
 import { Leaderboards } from './Leaderboards'
@@ -28,13 +30,15 @@ export function TrackerModule() {
   const [filter, setFilter] = useState({ sport: '', sex: '' })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [teams, setTeams] = useState([]) // for mass upload and bulk invite
+  const [teams, setTeams] = useState([]) // for adding athletes and bulk invite
+  const [programs, setPrograms] = useState([])
   const [inviting, setInviting] = useState(false)
 
-  // Not part of the main load: the roster works without teams.
+  // Not part of the main load: the roster works without teams or programs.
   useEffect(() => {
     let active = true
     attendanceApi.fetchTeams(facilityId).then((t) => active && setTeams(t)).catch(() => {})
+    fetchPrograms(facilityId).then((p) => active && setPrograms(p)).catch(() => {})
     return () => { active = false }
   }, [facilityId])
 
@@ -82,20 +86,38 @@ export function TrackerModule() {
     [athletes, filter]
   )
 
-  // Returns the message the Roster shows afterwards. Once the athletes are
-  // saved nothing here throws — a retry would add them twice.
-  async function handleUpload(names, { sport, teamId }) {
-    const added = await api.addAthletes(facilityId, names, { sport })
-    let message = `Added ${added.length} athlete${added.length !== 1 ? 's' : ''}.`
-    if (teamId) {
-      const team = teams.find((t) => t.id === teamId)?.name || 'the team'
-      try {
-        await attendanceApi.addTeamMembers(facilityId, teamId, added.map((a) => a.id))
-        message = `Added ${added.length} athlete${added.length !== 1 ? 's' : ''} to the roster and ${team}.`
-      } catch (err) {
-        message += ` They could not be put on ${team} (${err.message}) — add them from Attendance.`
+  // Puts just-added athletes on the chosen Attendance team, making it first
+  // if it's a new one (a team with that name is reused). Returns the words
+  // for the notice. Never throws: the athletes are already saved, and a
+  // retry would add them twice.
+  async function putOnTeam(ids, { teamId, newTeam }) {
+    if (!teamId) return { done: '', failed: '' }
+    const typed = newTeam.trim()
+    let name = teamId === NEW_TEAM ? typed : teams.find((t) => t.id === teamId)?.name || 'the team'
+    try {
+      let id = teamId
+      if (teamId === NEW_TEAM) {
+        const norm = (v) => v.toLowerCase().replace(/\s+/g, ' ').trim()
+        const existing = (await attendanceApi.fetchTeams(facilityId)).find((t) => norm(t.name) === norm(typed))
+        const team = existing || await attendanceApi.addTeam(facilityId, typed)
+        id = team.id
+        name = team.name
       }
+      await attendanceApi.addTeamMembers(facilityId, id, ids)
+      return { done: name, failed: '' }
+    } catch (err) {
+      return { done: '', failed: ` They could not be put on ${name} (${err.message}) — add them from Attendance.` }
+    } finally {
+      attendanceApi.fetchTeams(facilityId).then(setTeams).catch(() => {})
     }
+  }
+
+  // Returns the message the Roster shows afterwards. Once the athletes are
+  // saved nothing here throws.
+  async function addedMessage(ids, who, choice) {
+    const { done, failed } = await putOnTeam(ids, choice)
+    const program = programs.find((p) => p.id === choice.programId)?.name
+    let message = `Added ${who}${done ? ` to the roster and ${done}` : ''}${program ? ` on ${program}` : ''}.${failed}`
     setFilter({ sport: '', sex: '' }) // so the new names aren't filtered out of view
     try {
       await refreshAthletes()
@@ -103,6 +125,16 @@ export function TrackerModule() {
       message += ' Reload the page to see them.'
     }
     return message
+  }
+
+  async function handleAdd(input, choice) {
+    const athlete = await api.addAthlete(facilityId, { ...input, programId: choice.programId })
+    return addedMessage([athlete.id], athlete.name, choice)
+  }
+
+  async function handleUpload(names, { sport, ...choice }) {
+    const added = await api.addAthletes(facilityId, names, { sport, programId: choice.programId })
+    return addedMessage(added.map((a) => a.id), `${added.length} athlete${added.length !== 1 ? 's' : ''}`, choice)
   }
 
   if (loading) return <p className="sub">Loading roster…</p>
@@ -172,12 +204,10 @@ export function TrackerModule() {
             existingNames={athletes.map((a) => a.name)}
             sports={sports}
             teams={teams}
+            programs={programs}
             onUpload={handleUpload}
             onInvite={() => setInviting(true)}
-            onAdd={async (input) => {
-              await api.addAthlete(facilityId, input)
-              await refreshAthletes()
-            }}
+            onAdd={handleAdd}
             onUpdate={async (id, patch) => {
               await api.updateAthlete(id, patch)
               await refreshAthletes()

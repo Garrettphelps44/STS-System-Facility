@@ -7,7 +7,7 @@ import { buildCalMap } from '../build-program/calendar'
 import { codeLetter, resolveSession } from '../build-program/engine/session'
 import { wkMatch } from '../build-program/engine/workload'
 import { applyEdits } from '../build-program/engine/edits'
-import { coreAmount, measureOf, parseAmount, repsNumber } from '../build-program/engine/amount'
+import { coreAmount, isEach, measureOf, parseAmount, repsNumber } from '../build-program/engine/amount'
 
 // Floor Log's numbered sections. Lift rows keep exercise_index 0-99;
 // warm-up, coordination, speed and finisher rows have their own ranges, so
@@ -93,10 +93,15 @@ function doseOf(amount) {
   return {
     setCount: Math.min(Math.max(parseInt(amount.sets, 10) || 1, 1), 20),
     reps: repsNumber(amount.reps),
+    each_side: repsNumber(amount.reps) != null && isEach(amount.reps),
     tempo: amount.tempo || null,
     ...measureOf(amount.reps),
   }
 }
+
+// The reps the workload math uses: per-side reps count for both sides (the
+// reps table stops at 120).
+export const countedReps = (set) => (set.each_side && set.reps != null ? Math.min(Number(set.reps) * 2, 120) : set.reps)
 
 export function contextFor(program) {
   const c = program.constraints || {}

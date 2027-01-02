@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
 import { UploadNamesModal } from './UploadNamesModal'
+import { TeamProgramFields } from './TeamProgramFields'
+import { NO_ASSIGNMENT, needsTeamName } from './teamChoice'
 
 const blankForm = { name: '', sport: '', sex: '', feet: '', inches: '' }
 
@@ -13,7 +15,7 @@ function heightLabel(a) {
     : '—'
 }
 
-export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, onDelete, existingNames, sports, teams, onUpload, onInvite }) {
+export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, onDelete, existingNames, sports, teams, programs, onUpload, onInvite }) {
   // Type part of a name and only matching athletes show (on top of the
   // View/Sex filters). Case-insensitive, anywhere in the name.
   const [search, setSearch] = useState('')
@@ -23,6 +25,8 @@ export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, on
   }, [athletes, search])
   const filtered = shown.length !== totalCount
   const [form, setForm] = useState(blankForm)
+  const [assign, setAssign] = useState(NO_ASSIGNMENT) // program + team for the new athlete
+  const [addError, setAddError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [showAdd, setShowAdd] = useState(false) // the Add athlete pop-up
   const [editingId, setEditingId] = useState(null)
@@ -39,21 +43,32 @@ export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, on
 
   async function handleAdd(e) {
     e.preventDefault()
-    if (!form.name.trim()) return
+    if (!form.name.trim() || needsTeamName(assign)) return
     setSubmitting(true)
+    setAddError('')
     try {
-      await onAdd({
+      const message = await onAdd({
         name: form.name,
         sport: form.sport,
         sex: form.sex,
         heightFeet: form.feet === '' ? null : +form.feet,
         heightInches: form.inches === '' ? null : +form.inches,
-      })
-      setForm(blankForm)
-      setShowAdd(false)
+      }, assign)
+      closeAdd()
+      setSearch('')
+      setNotice(message)
+    } catch (err) {
+      setAddError(err.message)
     } finally {
       setSubmitting(false)
     }
+  }
+
+  function closeAdd() {
+    setForm(blankForm)
+    setAssign(NO_ASSIGNMENT)
+    setAddError('')
+    setShowAdd(false)
   }
 
   function startEdit(a) {
@@ -132,6 +147,7 @@ export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, on
           existingNames={existingNames}
           sports={sports}
           teams={teams}
+          programs={programs}
           onUpload={handleUpload}
           onClose={() => setShowUpload(false)}
         />
@@ -177,9 +193,11 @@ export function Roster({ athletes, totalCount, filterFields, onAdd, onUpdate, on
                 <input type="number" min="0" max="11" inputMode="numeric" placeholder="in" value={form.inches} onChange={(e) => setForm((f) => ({ ...f, inches: e.target.value }))} />
               </label>
             </div>
+            <TeamProgramFields teams={teams} programs={programs} value={assign} onChange={setAssign} />
+            {addError && <p className="error-text" role="alert">{addError}</p>}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 6 }}>
-              <button className="btn ghost" type="button" onClick={() => { setForm(blankForm); setShowAdd(false) }}>Cancel</button>
-              <button className="btn primary" type="submit" disabled={submitting || !form.name.trim()}>{submitting ? 'Adding…' : '+ Add athlete'}</button>
+              <button className="btn ghost" type="button" onClick={closeAdd}>Cancel</button>
+              <button className="btn primary" type="submit" disabled={submitting || !form.name.trim() || needsTeamName(assign)}>{submitting ? 'Adding…' : '+ Add athlete'}</button>
             </div>
           </form>
         </div>

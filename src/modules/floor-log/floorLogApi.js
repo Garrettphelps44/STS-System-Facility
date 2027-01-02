@@ -2,7 +2,7 @@ import { supabase } from '../../lib/supabase'
 import { fetchAllRows } from '../../lib/fetchAllRows'
 import { SECTION_BASE, isChangedRow, isSectionIndex, matchPlan, purposeLabel, rangeBase, rangeEnd, resolveDaySession } from './floorEngine'
 
-const LOG_COLS = 'id, exercise_index, exercise, target, prescribed, purpose, set_index, weight, reps, tempo, time_sec, distance, distance_unit, value, logged_at, program_key'
+const LOG_COLS = 'id, exercise_index, exercise, target, prescribed, purpose, set_index, weight, reps, each_side, tempo, time_sec, distance, distance_unit, value, logged_at, program_key'
 
 // logged_at (a set) and edited_at (a day) mean a person did something —
 // auto-fill never sets them, and a day with either is never re-seeded (0019).
@@ -110,6 +110,7 @@ const setRow = (facilityId, sessionId, athleteId, slot, setIndex, values) => ({
   set_index: setIndex,
   weight: values.weight ?? null,
   reps: values.reps ?? null,
+  each_side: !!values.each_side,
   tempo: values.tempo ?? null,
   time_sec: values.time_sec ?? null,
   distance: values.distance ?? null,
@@ -153,7 +154,7 @@ export async function topUpSets(facilityId, sessionId, athleteId, prescribed, ro
     for (let n = 1; n < (p.setCount || 1); n++) extra.push(setRow(facilityId, sessionId, athleteId, first, n, { ...p, weight: first.weight }))
     const blank = first.reps == null && first.time_sec == null && first.distance == null
     if (blank && (p.reps != null || p.time_sec != null || p.distance != null)) {
-      fills.push([first.id, { reps: p.reps ?? null, time_sec: p.time_sec ?? null, distance: p.distance ?? null, distance_unit: p.distance_unit ?? null, tempo: first.tempo ?? p.tempo ?? null }])
+      fills.push([first.id, { reps: p.reps ?? null, each_side: !!p.each_side, time_sec: p.time_sec ?? null, distance: p.distance ?? null, distance_unit: p.distance_unit ?? null, tempo: first.tempo ?? p.tempo ?? null }])
     }
   })
   if (!extra.length && !fills.length) return rows

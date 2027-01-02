@@ -29,7 +29,7 @@ export function BuildProgramModule() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [draft, setDraft] = useState(() => freshDraft([]))
-  const [pendingDelete, setPendingDelete] = useState(null) // { id, name, athleteIds, nextName, error }
+  const [pendingDelete, setPendingDelete] = useState(null) // { id, name, athleteIds, error }
   const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState('')
 
@@ -101,8 +101,7 @@ export function BuildProgramModule() {
     }
   }
 
-  // Before deleting: work out who is on the program (their own program, or
-  // the default = newest when they have none) to say so.
+  // Before deleting: work out who is on the program, to say so.
   async function askDelete(programId) {
     const target = programs.find((p) => p.id === programId)
     if (!target) return
@@ -110,11 +109,8 @@ export function BuildProgramModule() {
     setNotice('')
     try {
       const roster = await trackerApi.fetchAthletes(facilityId)
-      const def = programs[0]?.id
-      const athleteIds = roster
-        .filter((a) => (a.program_id && programs.some((p) => p.id === a.program_id) ? a.program_id : def) === target.id)
-        .map((a) => a.id)
-      setPendingDelete({ id: target.id, name: target.name, athleteIds, nextName: programs.find((p) => p.id !== target.id)?.name || '' })
+      const athleteIds = roster.filter((a) => a.program_id === target.id).map((a) => a.id)
+      setPendingDelete({ id: target.id, name: target.name, athleteIds })
     } catch (err) {
       setError(err.message)
     }
@@ -138,7 +134,7 @@ export function BuildProgramModule() {
       setPage('constraints')
       setNotice(`Deleted ${name}.`)
       window.scrollTo(0, 0)
-      // Floor Log days opened but not logged reload from the new program.
+      // Floor Log days opened but not logged are cleared of the old program.
       await floorLogApi.resetUnloggedSessions(athleteIds, fmtISO(new Date()))
     } catch (err) {
       setError(err.message)
@@ -155,8 +151,7 @@ export function BuildProgramModule() {
     <div className="att-confirm" role="alertdialog" aria-label="Delete program">
       <span>
         Delete <b>{pendingDelete.name}</b>? Its calendar edits are removed
-        {count > 0 && pendingDelete.nextName && <> and {count} athlete{count !== 1 ? 's move' : ' moves'} to <b>{pendingDelete.nextName}</b></>}.
-        {!pendingDelete.nextName && ' It is your only program, so Floor Log will have none until you build another.'}
+        {count > 0 && <> and {count} athlete{count !== 1 ? 's' : ''} will have no program until you set one in Attendance</>}.
         {' '}Logged workouts are kept. This can't be undone.
       </span>
       <span style={{ display: 'flex', gap: 8 }}>

@@ -7,6 +7,7 @@ import { fmtISO } from '../build-program/constants'
 import { AddPlayerModal } from './AddPlayerModal'
 import { isChangedRow } from './floorEngine'
 import { FloorLogSession } from './FloorLogSession'
+import { athleteProgramId } from '../build-program/athleteProgram'
 import * as floorLogApi from './floorLogApi'
 import * as attendanceApi from '../attendance/attendanceApi'
 import { syncAssessmentPSCs } from '../assessment/assessmentApi'
@@ -33,12 +34,11 @@ export function FloorLogModule({ active = true }) {
   const isAthlete = membership.role === 'athlete'
   const [saved] = useState(() => loadFloorState(facilityId))
 
-  // Each athlete has their own program (athletes.program_id); an athlete
-  // with none assigned uses the facility default — the most recently
-  // created program. The Program dropdown always shows the selected
-  // athlete's program, so nothing carries over from one athlete to the next.
+  // Each athlete has their own program (athletes.program_id), set by a
+  // coach — there's no default. The Program dropdown always shows the
+  // selected athlete's program, so nothing carries over from one athlete
+  // to the next.
   const [programs, setPrograms] = useState([])
-  const [defaultProgramId, setDefaultProgramId] = useState('')
   const [programCache, setProgramCache] = useState({}) // id -> full program row
   const [programError, setProgramError] = useState('')
   const [athletes, setAthletes] = useState([])
@@ -80,7 +80,6 @@ export function FloorLogModule({ active = true }) {
         setPrograms(progs)
         setAthletes(aths)
         setTeams(tms)
-        if (progs.length) setDefaultProgramId(progs[0].id)
         // A restored floor only keeps athletes that still exist.
         const ids = new Set(aths.map((a) => a.id))
         setRoster((r) => r.filter((id) => ids.has(id)))
@@ -104,9 +103,7 @@ export function FloorLogModule({ active = true }) {
   // Back on this tab after working elsewhere (Floor Log stays mounted while
   // hidden): pick up athletes, heights, programs and teams added or edited
   // meanwhile — without touching the floor, the selection or the open
-  // session. The default program is left as it was, so an athlete on the
-  // default doesn't get switched to a just-built program mid-session —
-  // unless it was deleted.
+  // session.
   const firstShow = useRef(true)
   useEffect(() => {
     if (!active) return
@@ -119,7 +116,6 @@ export function FloorLogModule({ active = true }) {
     ]).then(([progs, aths, tms]) => {
       if (!live) return
       setPrograms(progs)
-      setDefaultProgramId((id) => (progs.some((p) => p.id === id) ? id : progs[0]?.id || ''))
       setAthletes(aths)
       setTeams(tms)
     }).catch((err) => live && setGroupNotice(err.message))
@@ -130,10 +126,7 @@ export function FloorLogModule({ active = true }) {
   const currentId = isAthlete ? membership.athleteId : activeId
   const activeAthlete = useMemo(() => athletes.find((a) => a.id === currentId) || null, [athletes, currentId])
 
-  const effectiveProgramId = useMemo(() => {
-    const mine = activeAthlete?.program_id
-    return mine && programs.some((p) => p.id === mine) ? mine : defaultProgramId
-  }, [activeAthlete, programs, defaultProgramId])
+  const effectiveProgramId = athleteProgramId(activeAthlete, programs)
   // Only ever the program for whoever is selected right now — never a
   // previous athlete's, which is what keeps a session from being seeded
   // from the wrong program while the next one loads.
@@ -194,8 +187,10 @@ export function FloorLogModule({ active = true }) {
         const sess = await floorLogApi.ensureSession(facilityId, activeAthlete.id, date)
         const rows = await floorLogApi.fetchLogs(sess.id)
         const newName = programs.find((p) => p.id === newId)?.name || 'this program'
-        if ((sess.edited_at || rows.some((r) => r.logged_at || isChangedRow(r))) && !window.confirm(`Move ${activeAthlete.name} to ${newName}? The ${date} session will be reloaded from it, clearing what's been logged or changed in it.`)) return
-        await floorLogApi.switchSessionDay(sess.id, null)
+        const touched = sess.edited_at || rows.some((r) => r.logged_at || isChangedRow(r))
+        // A first program replaces nothing, so a day with work in it is kept.
+        if (touched && effectiveProgramId && !window.confirm(`Move ${activeAthlete.name} to ${newName}? The ${date} session will be reloaded from it, clearing what's been logged or changed in it.`)) return
+        if (!touched || effectiveProgramId) await floorLogApi.switchSessionDay(sess.id, null)
       }
       await trackerApi.updateAthlete(activeAthlete.id, { program_id: newId })
       await refreshAthletes()
@@ -324,6 +319,7 @@ export function FloorLogModule({ active = true }) {
           <span className="lab">Program</span>
           <select value={effectiveProgramId || ''} disabled={!activeAthlete} onChange={(e) => handleProgramChange(e.target.value)}>
             {!programs.length && <option value="">— build or save a program first —</option>}
+            {programs.length > 0 && !effectiveProgramId && <option value="">{activeAthlete ? 'Not set — choose…' : '—'}</option>}
             {programs.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
@@ -439,6 +435,11 @@ export function FloorLogModule({ active = true }) {
       {!programs.length && <p className="sub">No program available. Build one in Build Program (or save one) first.</p>}
       {programs.length > 0 && !activeAthlete && (
         <p className="sub">{isAthlete ? "Your login isn't linked to an athlete yet — ask your coach to re-send your invite." : 'Add an athlete above to start logging.'}</p>
+      )}
+      {programs.length > 0 && activeAthlete && !effectiveProgramId && (
+        <p className="sub" role="status">
+          {isAthlete ? "Your coach hasn't set your program yet." : `${activeAthlete.name} has no program yet. Choose one under Program, or set it in Attendance.`}
+        </p>
       )}
       {program && activeAthlete && !date && <p className="sub">Pick a date.</p>}
       {program && activeAthlete && date && edits.key === editsKey && edits.error && (

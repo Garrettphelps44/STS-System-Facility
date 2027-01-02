@@ -9,11 +9,16 @@
 const NUM = '\\d+(?:\\.\\d+)?(?:\\s*[–-]\\s*\\d+(?:\\.\\d+)?)?\\+?'
 const UNIT = '(?:seconds?|secs?|s|minutes?|mins?|yards?|yds?|meters?|m|ft|mi|km|cal)\\b'
 const WORD = '(?:max|amrap)\\b'
-const REPS = `(?:\\d+:\\d{2}|${WORD}|${NUM}(?:\\s*${UNIT})?)`
+// "Per side" written after the reps: "5 each", "30 sec each leg".
+const EACH = '\\s*(?<![a-z])(?:each(?:\\s+(?:side|leg|arm))?|ea)\\b'
+const REPS = `(?:\\d+:\\d{2}|${WORD}|${NUM}(?:\\s*${UNIT})?)(?:${EACH})?`
+const EACH_END = new RegExp(`${EACH}\\s*$`, 'i')
+export const isEach = (reps) => EACH_END.test(String(reps || ''))
+const oneSide = (reps) => String(reps || '').replace(EACH_END, '').trim()
 
 const SETS_X_REPS = new RegExp(`^(${NUM})\\s*[x×]\\s*(${REPS})(.*)$`, 'i')
 const ROUNDS = new RegExp(`^(${NUM})\\s*rounds?\\b(.*)$`, 'i')
-const REPS_ONLY = new RegExp(`^(\\d+:\\d{2}|${NUM}\\s*${UNIT})(.*)$`, 'i')
+const REPS_ONLY = new RegExp(`^((?:\\d+:\\d{2}|${NUM}\\s*${UNIT})(?:${EACH})?|${NUM}${EACH})(.*)$`, 'i')
 // A four-digit tempo code (1000, 3010, 20X0): right after the reps, or
 // anywhere when the word "tempo" follows it.
 const TEMPO = /(?:^\s*([0-9X]{4})(?:\s+tempo)?|(?:^|\s)([0-9X]{4})\s+tempo)(?=\s|$)/i
@@ -64,7 +69,7 @@ export function formatAmount({ sets, reps, tempo, note }) {
 // The number of reps Floor Log can put in its reps box (the low end of a
 // range). null for a time or a distance.
 export function repsNumber(reps) {
-  const m = String(reps || '').trim().match(/^(\d+)(?:\s*[–-]\s*\d+)?\+?$/)
+  const m = oneSide(reps).match(/^(\d+)(?:\s*[–-]\s*\d+)?\+?$/)
   return m ? +m[1] : null
 }
 
@@ -74,7 +79,7 @@ const UNITS = { yd: 'yd', yds: 'yd', yard: 'yd', yards: 'yd', m: 'm', meter: 'm'
 // "30 sec" -> { time_sec: 30 }, "20 yd" -> { distance: 20, distance_unit: 'yd' }.
 // Anything else (a rep count, "cal") -> {}. A range takes its low end.
 export function measureOf(reps) {
-  const s = String(reps || '').trim()
+  const s = oneSide(reps)
   const clock = s.match(/^(\d+):(\d{2})$/)
   if (clock) return { time_sec: +clock[1] * 60 + +clock[2] }
   const m = s.match(/^(\d+(?:\.\d+)?)(?:\s*[–-]\s*\d+(?:\.\d+)?)?\+?\s*([a-z]+)$/i)

@@ -75,10 +75,11 @@ function SetCell({ field, set, onField }) {
 
 // One exercise, the same in every block. Warm-up, coordination and finisher
 // cards are one line with a Done check until tapped open.
-export function ExerciseCard({ slot, block, custom, open, onToggleOpen, onPick, onAddNew, onRemove, onAddSet, onRemoveSet, onField, onToggleSet, onToggleAll }) {
+export function ExerciseCard({ slot, block, custom, open, onToggleOpen, onPick, onAddNew, onRemove, onAddSet, onRemoveSet, onField, onToggleSet, onToggleAll, onToggleEach }) {
   const lift = block.key === 'lift'
   const name = slot.exercise ? exDisplay(slot.exercise) : ''
   const done = slot.sets.every((s) => s.logged_at)
+  const each = slot.sets.every((s) => s.each_side)
   const changed = isChangedRow(slot)
   const showBody = !block.compact || open || !slot.exercise
   const hasCoeff = slot.exercise && EXDB[slot.exercise] != null
@@ -121,7 +122,7 @@ export function ExerciseCard({ slot, block, custom, open, onToggleOpen, onPick, 
           <div className="ex-set ex-head" aria-hidden="true">
             <span>#</span>
             <div className={cols}>
-              {block.fields.map((f) => <span key={f} className={`ex-f-${f}`}>{HEADS[f]}</span>)}
+              {block.fields.map((f) => <span key={f} className={`ex-f-${f}`}>{f === 'reps' && each ? 'Reps each' : HEADS[f]}</span>)}
               {lift && <span>Value</span>}
             </div>
             <span>Log</span>
@@ -140,6 +141,7 @@ export function ExerciseCard({ slot, block, custom, open, onToggleOpen, onPick, 
           <div className="ex-foot">
             <button className="btn ghost" type="button" onClick={onAddSet}>+ Set</button>
             <button className="btn ghost" type="button" onClick={onRemoveSet} disabled={slot.sets.length < 2}>– Set</button>
+            <button className="ex-check ex-each" type="button" aria-pressed={each} title="The reps are for each side" onClick={onToggleEach}>Each side</button>
             {lift && <span className="sub">exercise workload: <b>{(Math.round(workload * 100) / 100).toFixed(2)}</b></span>}
           </div>
         </>

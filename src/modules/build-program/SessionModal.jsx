@@ -35,7 +35,7 @@ function readAmount(boxes, kind, adding) {
   const amount = { sets, reps, tempo, note }
   const back = parseAmount(formatAmount({ ...amount, tempo: '' }))
   if ((sets || reps) && (back.sets !== sets || back.reps !== reps)) {
-    return { error: sets ? 'Reps is a number, a time or a distance — like 8, 30 sec or 20 yd.' : 'Add the number of sets, or write the reps with a unit, like 30 sec.' }
+    return { error: sets ? 'Reps is a number, a time or a distance — like 8, 5 each, 30 sec or 20 yd.' : 'Add the number of sets, or write the reps with a unit, like 30 sec.' }
   }
   return { amount }
 }
@@ -425,7 +425,7 @@ function RowEditor({ mode, row, below, level, custom, onAddNew, onDirty, onCance
           />
         </label>
         {box('sets', 'Sets', '3')}
-        {box('reps', 'Reps', '5, 30 sec, 20 yd')}
+        {box('reps', 'Reps', '5, 5 each, 30 sec')}
         {box('tempo', 'Tempo', '3010')}
         {box('note', 'Load note', '70%', 'pe-load')}
       </div>

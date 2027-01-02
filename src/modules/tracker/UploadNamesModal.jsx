@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react'
 import { parseNames, sortNames } from './nameList'
+import { TeamProgramFields } from './TeamProgramFields'
+import { NO_ASSIGNMENT, needsTeamName } from './teamChoice'
 
 // Mass upload: paste or choose a list of names, see exactly who will be
 // added and who is skipped, then add them all at once. Only a name is
-// needed; sport and team are optional and apply to the whole list.
-export function UploadNamesModal({ existingNames, sports, teams, onUpload, onClose }) {
+// needed; sport, program and team are optional and apply to the whole list.
+export function UploadNamesModal({ existingNames, sports, teams, programs, onUpload, onClose }) {
   const [text, setText] = useState('')
   const [sport, setSport] = useState('')
-  const [teamId, setTeamId] = useState('')
+  const [assign, setAssign] = useState(NO_ASSIGNMENT)
   const [anyway, setAnyway] = useState(() => new Set()) // skipped rows to add regardless
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -47,11 +49,11 @@ export function UploadNamesModal({ existingNames, sports, teams, onUpload, onClo
 
   async function handleSubmit(e) {
     e.preventDefault()
-    if (!names.length) return
+    if (!names.length || needsTeamName(assign)) return
     setBusy(true)
     setError('')
     try {
-      await onUpload(names, { sport, teamId })
+      await onUpload(names, { sport, ...assign })
     } catch (err) {
       setError(err.message)
       setBusy(false)
@@ -72,22 +74,12 @@ export function UploadNamesModal({ existingNames, sports, teams, onUpload, onClo
           <span className="lab">Or choose a CSV or text file</span>
           <input type="file" accept=".csv,.txt,.tsv,text/csv,text/plain" onChange={handleFile} />
         </label>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <label className="field" style={{ flex: 1, minWidth: 0 }}>
-            <span className="lab">Sport (optional)</span>
-            <input list="upload-sports" placeholder="e.g. Football" value={sport} onChange={(e) => setSport(e.target.value)} />
-            <datalist id="upload-sports">{sports.map((s) => <option key={s} value={s} />)}</datalist>
-          </label>
-          {teams.length > 0 && (
-            <label className="field" style={{ flex: 1, minWidth: 0 }}>
-              <span className="lab">Team (optional)</span>
-              <select value={teamId} onChange={(e) => setTeamId(e.target.value)}>
-                <option value="">No team</option>
-                {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
-            </label>
-          )}
-        </div>
+        <label className="field">
+          <span className="lab">Sport (optional)</span>
+          <input list="upload-sports" placeholder="e.g. Football" value={sport} onChange={(e) => setSport(e.target.value)} />
+          <datalist id="upload-sports">{sports.map((s) => <option key={s} value={s} />)}</datalist>
+        </label>
+        <TeamProgramFields teams={teams} programs={programs} value={assign} onChange={setAssign} />
 
         {(add.length > 0 || skipped.length > 0) && (
           <div className="upload-preview">
@@ -110,7 +102,7 @@ export function UploadNamesModal({ existingNames, sports, teams, onUpload, onClo
 
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 6 }}>
           <button className="btn ghost" type="button" disabled={busy} onClick={onClose}>Cancel</button>
-          <button className="btn primary" type="submit" disabled={busy || !names.length}>
+          <button className="btn primary" type="submit" disabled={busy || !names.length || needsTeamName(assign)}>
             {busy ? 'Adding…' : names.length ? `Add ${names.length} athlete${names.length !== 1 ? 's' : ''}` : 'Add athletes'}
           </button>
         </div>

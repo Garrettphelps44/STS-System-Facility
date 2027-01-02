@@ -10,6 +10,8 @@ import {
 } from './attendanceStats'
 import { RollCallModal } from './RollCallModal'
 import { ReportModal } from './ReportModal'
+import { NeedsProgram } from './NeedsProgram'
+import { athleteProgramId } from '../build-program/athleteProgram'
 
 const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 function parseDay(iso) {
@@ -23,7 +25,7 @@ export function AttendanceModule() {
 
   const [athletes, setAthletes] = useState([])
   const [teams, setTeams] = useState([])
-  const [programs, setPrograms] = useState([]) // newest first — [0] is the facility default
+  const [programs, setPrograms] = useState([]) // newest first
   const [teamProgram, setTeamProgram] = useState(null) // { teamId, programId } waiting on Apply
   const [notice, setNotice] = useState('')
   const [records, setRecords] = useState([])
@@ -122,24 +124,21 @@ export function AttendanceModule() {
 
   // ---------- programs ----------
 
-  // Same rule as Floor Log: an athlete's own program, or the facility
-  // default (newest program) when they have none or theirs was deleted.
-  const defaultProgramId = programs[0]?.id || ''
-  const programOf = useCallback((a) => (
-    a?.program_id && programs.some((p) => p.id === a.program_id) ? a.program_id : defaultProgramId
-  ), [programs, defaultProgramId])
+  // Same rule as Floor Log: the program a coach set, else '' (not set).
+  const programOf = useCallback((a) => athleteProgramId(a, programs), [programs])
   const programName = (id) => programs.find((p) => p.id === id)?.name || 'that program'
 
-  // The team's program when every member is on the same one, else ''
-  // (mixed). Empty team → ''.
-  function teamProgramId(team) {
+  // The team's program when every member is on the same one, else ''.
+  // `label` says why it's '' — empty team, nobody set, or mixed.
+  function teamProgramOf(team) {
     const ids = [...new Set(team.members.map((id) => athletes.find((a) => a.id === id)).filter(Boolean).map(programOf))]
-    return ids.length === 1 ? ids[0] : ''
+    if (!ids.length) return { id: '', label: 'No athletes yet' }
+    if (ids.length > 1) return { id: '', label: 'Mixed programs — set all…' }
+    return { id: ids[0], label: 'Program not set — choose…' }
   }
 
-  // Writes program_id (pinning it — someone on the default stays put when a
-  // newer program is built later). Upcoming Floor Log sessions not logged
-  // yet re-seed from the new program; logged ones are kept as logged.
+  // Writes program_id. Upcoming Floor Log sessions not logged yet re-seed
+  // from the new program; logged ones are kept as logged.
   async function assignProgram(athleteIds, programId, who) {
     const targets = athleteIds.filter((id) => athletes.find((a) => a.id === id)?.program_id !== programId)
     setError('')
@@ -223,6 +222,16 @@ export function AttendanceModule() {
       }
     }
     await Promise.all([refreshAthletes(), refreshTeams()])
+  }
+
+  async function handleAddToTeam(athlete, teamId) {
+    setError('')
+    try {
+      await api.addTeamMember(facilityId, teamId, athlete.id)
+      await refreshTeams()
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
   // Edits the athlete's Roster height straight from the roll call — blank
@@ -310,6 +319,15 @@ export function AttendanceModule() {
         </div>
       )}
 
+      <NeedsProgram
+        athletes={athletes}
+        programs={programs}
+        teams={teams}
+        programOf={programOf}
+        onSetProgram={(a, programId) => assignProgram([a.id], programId, a.name).catch(() => {})}
+        onAddToTeam={handleAddToTeam}
+      />
+
       {teamProgram && (() => {
         const team = teams.find((t) => t.id === teamProgram.teamId)
         const n = team ? team.members.filter((id) => athletes.some((a) => a.id === id)).length : 0
@@ -357,10 +375,10 @@ export function AttendanceModule() {
                         aria-label={`${team.name} program`}
                         title="Assign one program to everyone on this team"
                         disabled={!team.members.length}
-                        value={teamProgram?.teamId === team.id ? teamProgram.programId : teamProgramId(team)}
+                        value={teamProgram?.teamId === team.id ? teamProgram.programId : teamProgramOf(team).id}
                         onChange={(e) => e.target.value && setTeamProgram({ teamId: team.id, programId: e.target.value })}
                       >
-                        <option value="">{team.members.length ? 'Mixed programs — set all…' : 'No athletes yet'}</option>
+                        {!teamProgramOf(team).id && <option value="">{teamProgramOf(team).label}</option>}
                         {programs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                       </select>
                     )}

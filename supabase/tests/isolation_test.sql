@@ -1300,6 +1300,53 @@ begin;
   end $$;
 commit;
 
+-- 3bs. Added with 0023: athlete A cannot set their own program — only a
+-- coach does.
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.athletes set program_id = (select id from public.programs limit 1) where id = 'a1111111-0000-0000-0000-000000000001';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot set their own program', n = 0, n || ' row(s) updated');
+  end $$;
+commit;
+
+-- 3bt. Added with 0023: owner A cannot set programs or the migration's
+-- marker in facility B. (This needs 0023_no_default_program.sql applied.)
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int; m int;
+  begin
+    update public.athletes set program_id = null where facility_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    get diagnostics n = row_count;
+    update public.facilities set default_program_retired = false where id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    get diagnostics m = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('owner A cannot change programs in facility B', n = 0 and m = 0, n || ' athlete(s), ' || m || ' facility row(s) updated');
+  end $$;
+commit;
+
+-- 3bu. Added with 0024: athlete A cannot mark a teammate's sets "each side".
+-- (This needs 0024_reps_each_side.sql applied.)
+begin;
+  set local role authenticated;
+  select set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111112', 'role', 'authenticated')::text, true);
+  do $$
+  declare n int;
+  begin
+    update public.floor_logs set each_side = true where athlete_id = 'a2222222-0000-0000-0000-000000000002';
+    get diagnostics n = row_count;
+    insert into _test_results (check_name, passed, detail)
+    values ('athlete A cannot set each_side on a teammate', n = 0, n || ' row(s) updated');
+  end $$;
+commit;
+
 -- ---------------------------------------------------------------------
 -- 4. Report — back on the elevated connection role.
 -- ---------------------------------------------------------------------

@@ -121,13 +121,11 @@ export function RollCallModal({
                         aria-label={`${a.name}'s program`}
                         title="This athlete's program in Floor Log"
                         value={programOf(a)}
-                        onChange={(e) => { setError(''); onSetProgram(a, e.target.value).catch((err) => setError(err.message)) }}
+                        onChange={(e) => { if (!e.target.value) return; setError(''); onSetProgram(a, e.target.value).catch((err) => setError(err.message)) }}
                       >
+                        {!programOf(a) && <option value="">Program not set</option>}
                         {programs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                       </select>
-                      {!programs.some((p) => p.id === a.program_id) && (
-                        <span className="sub" title="Not assigned yet — follows the newest program">default</span>
-                      )}
                     </div>
                   )}
                   {editingId === a.id && (

@@ -14,7 +14,7 @@ export async function fetchAthletes(facilityId) {
   return data
 }
 
-export async function addAthlete(facilityId, { name, sport, sex, gradYear, heightFeet, heightInches }) {
+export async function addAthlete(facilityId, { name, sport, sex, gradYear, heightFeet, heightInches, programId }) {
   const { data, error } = await supabase
     .from('athletes')
     .insert({
@@ -25,6 +25,7 @@ export async function addAthlete(facilityId, { name, sport, sex, gradYear, heigh
       grad_year: gradYear || null,
       height_feet: heightFeet ?? null,
       height_inches: heightInches ?? null,
+      program_id: programId || null,
     })
     .select('id, name, sport, sex, grad_year, height_feet, height_inches')
     .single()
@@ -34,10 +35,10 @@ export async function addAthlete(facilityId, { name, sport, sex, gradYear, heigh
 
 // Mass upload from the Roster: name (and one optional sport) for many at
 // once. A single insert, so it all goes in or none of it does.
-export async function addAthletes(facilityId, names, { sport } = {}) {
+export async function addAthletes(facilityId, names, { sport, programId } = {}) {
   const { data, error } = await supabase
     .from('athletes')
-    .insert(names.map((name) => ({ facility_id: facilityId, name: name.trim(), sport: sport?.trim() || null })))
+    .insert(names.map((name) => ({ facility_id: facilityId, name: name.trim(), sport: sport?.trim() || null, program_id: programId || null })))
     .select('id')
   if (error) throw error
   return data
