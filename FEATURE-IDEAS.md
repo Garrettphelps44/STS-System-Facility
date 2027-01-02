@@ -7,11 +7,11 @@ Things flagged during a session as "handle later" so they don't get lost when co
 ## STS app updates (raised 2026-12-31, planning only)
 
 ### 1. Team Report, from Attendance, by team
-Status: built 2027-01-01 (Reports → Team), not pushed. A progress report for one team, not a leaderboard. Tick what goes in; save named sets.
+Status: live 2027-01-01 (Reports → Team). A progress report for one team, not a leaderboard. Tick what goes in; save named sets.
 - Possible later: share link, saved sets shared across devices, athlete-by-athlete breakdown.
 
 ### 2. "5 each" in reps
-Status: built and tested 2027-01-01, not pushed. `0024_reps_each_side.sql` has been run. Reps box takes "5 each"; the workload math counts 10. Floor Log cards have an "Each side" button.
+Status: live 2027-01-01. `0024_reps_each_side.sql` has been run. Reps box takes "5 each"; the workload math counts 10. Floor Log cards have an "Each side" button.
 
 ### 3. Loaded jump height (OVR)
 Status: waiting on their answer.
@@ -20,11 +20,8 @@ Status: waiting on their answer.
 - C. Import a file exported from the OVR Connect app. Large; need a sample file first (export not confirmed to exist).
 - To ask them: one number a day or every set? Which OVR device/app, and can it export?
 
-### 4. 10, 30 and 60 yard
-Status: waiting on their answer. Already possible, no build: Tracker → Test Database → Add test → name, unit `s`, **Lower = better** → Track new test.
-
-### 5. No default program; coach sets it in Attendance
-Status: built 2027-01-01, not pushed. Run `supabase/migrations/0023_no_default_program.sql` first (it keeps current athletes on the program they follow now).
+### 4. No default program; coach sets it in Attendance
+Status: live 2027-01-01. `0023_no_default_program.sql` has been run.
 - Roster "+ Add" and "Upload list" take an optional program and team, or make a new team.
 - Attendance has a "Needs a program" box; Floor Log says when an athlete has none.
 
@@ -38,9 +35,6 @@ Status: built 2027-01-01, not pushed. Run `supabase/migrations/0023_no_default_p
 Phase 5: mentioned, but its wording was never written down.
 
 ### Other to-dos
-- Run the permission test (`supabase/tests/isolation_test.sql`) after 0022.
-- Before real users: password-reset email setup in Supabase (live URL, custom SMTP) and turn "Confirm email" back on.
-- Upload a real facility logo once to test it.
 - Later: Stripe billing (Phase 6 in `CLAUDE.md`).
 
 Add entries below as they come up:

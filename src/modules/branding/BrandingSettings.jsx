@@ -110,8 +110,9 @@ export function BrandingSettings() {
       <p className="eyebrow">Settings</p>
       <h2>Branding</h2>
       <p className="sub">
-        Display name, logo, and accent color — applies everywhere in the app and on report share
-        links. Everything else (layout, dark background, features) is the same for every facility.
+        Your accent color applies across the app. Your display name and logo show on athlete reports
+        and report share links. Everything else (layout, dark background, features) is the same for
+        every facility.
       </p>
 
       <form onSubmit={handleSave}>

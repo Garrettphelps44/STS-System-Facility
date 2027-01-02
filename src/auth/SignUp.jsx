@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, authErrorText } from '../lib/supabase'
 import { PENDING_KEY } from './AuthContext'
 
 export function SignUp({ onSwitchToSignIn }) {
@@ -48,7 +48,7 @@ export function SignUp({ onSwitchToSignIn }) {
 
     if (signUpError) {
       localStorage.removeItem(PENDING_KEY)
-      setError(signUpError.message)
+      setError(authErrorText(signUpError))
       return
     }
 

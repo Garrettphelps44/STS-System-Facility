@@ -63,7 +63,7 @@ Rebuild of a single-file HTML facility-management app into React + Vite + Supaba
 
 **Bulk athlete invites (Tracker → Roster → Invite athletes).** Everyone or one team; each athlete shows Joined / Waiting / Expired / Not invited (`tracker/invitesApi.js`). "Get links" reuses a link that still works and makes one for the rest; then a printable QR sheet (`qrcode-generator`, loaded only here; printing shows only `.invite-sheet`, portaled beside `#root`), a CSV, or copy per athlete. No migration.
 
-**Password reset.** Sign In → "Forgot password?" emails a link back to the site's own URL; arriving from it shows "Set a new password" (`auth/PasswordReset.jsx`; `lib/supabase.js` reads the hash before the client clears it). **Needs in the Supabase dashboard:** the live URL (and localhost for dev) under Authentication → URL Configuration, and custom SMTP — the built-in email only delivers to the project's own team members, a couple an hour.
+**Password reset.** Sign In → "Forgot password?" emails a link back to the site's own URL; arriving from it shows "Set a new password" (`auth/PasswordReset.jsx`; `lib/supabase.js` reads the hash before the client clears it). **Needs in the Supabase dashboard:** the live URL (and localhost for dev) under Authentication → URL Configuration, and custom SMTP — the built-in email only delivers to the project's own team members, a couple an hour. SMTP set up with a Gmail app password and sending confirmed by Garrett 2027-01-01. If the app shows "Couldn’t send the email: {}", Supabase got a server error from the mail provider (see Logs → Auth).
 
 **"Speed/Agility" is the display name of conditioning.** Stored values stay `'conditioning'`/`'cond'`, and `engine/edits.js` `addKey` still writes `+Conditioning…` so exercises added under the old label keep showing.
 
@@ -103,12 +103,13 @@ Live on Netlify, connected to `main` on GitHub — every push triggers a build a
 
 ## Open items / rough edges
 
+- **Full isolation test (through 0024, check 3bu) run 2027-01-01, all PASS.**
 - **`isolation_test.sql` now runs clean end-to-end — all 24 checks PASS**, including `facility_branding` (previously unexecuted) and new coverage added this session for `teams`, `team_members`, `report_shares`, `invites`, `floor_sessions`, `assessments` (previously untested since those tables were added). Two real bugs were caught and fixed getting here, worth knowing about for future SQL work in this project:
   - The seed data's `floor_logs` insert still used the pre-Phase-4 shape (`date`/`sets`/`exercise`/`weight` flat row) — stale since `0005_floor_log.sql` reshaped the table to one row per logged set, keyed to `floor_sessions` via `session_id`. Never caught because the file hadn't been run end-to-end since that reshape.
   - A data-modifying CTE (`with x as (update ... returning ...) insert into ... select ... from x`) reliably threw `relation "facility" does not exist` when run in the Supabase SQL Editor — root-caused to the editor's own handling of that query shape, not a real RLS/schema bug (proved by running the identical `UPDATE` bare, with no CTE, which worked correctly). **Avoid that data-modifying-CTE-inside-INSERT-SELECT pattern in future SQL for this project's editor** — use a plain statement + `GET DIAGNOSTICS ... ROW_COUNT` inside a `DO` block instead, same pattern as the fix in `isolation_test.sql`'s check 3n.
-- **Logo upload was never tested end-to-end.** The `facility-logos` storage bucket + RLS policies exist and the client code (`brandingApi.uploadLogo`) is written, but no real file has actually been uploaded and confirmed to render — only colors and display name got real save-flow verification this session.
+- **Logo upload tested 2027-01-01** (Facility B): uploads to `facility-logos`, shows on the athlete report, Reset to default clears it. The logo isn't in the printed PDF header or the Team report (name only), and the app's top bar stays STS by design.
 - **Garrett's real "STS" facility has a crimson accent (`#be1346`/`#900e35`)** from testing the Branding Settings save flow live — not reset, his call whether to keep it.
-- **"Confirm email" is OFF** on the dev Supabase project for faster iteration — re-enable before real users touch it.
+- **"Confirm email" stays OFF** — Garrett's decision (2027-01-01): the extra step slows athlete onboarding. Don't raise it again.
 - **Athlete-identity matching must be exact, never fuzzy** — standing call from the Tracker phase, applies anywhere a typed name gets resolved to an athlete.
 - **Lazy first-load seeding must be race-safe** — `upsert(...).ignoreDuplicates(true)`, never read-then-insert. React StrictMode double-invokes effects in dev.
 - **Testing `#report=<token>` links requires a real hard reload**, not a URL/hash-only navigation on an already-loaded session — the anonymous-report check in `App.jsx` runs once at mount, before `AuthProvider`, and won't re-fire on a hash-only change.

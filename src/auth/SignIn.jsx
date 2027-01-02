@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supabase, badEmailLink } from '../lib/supabase'
+import { supabase, badEmailLink, authErrorText } from '../lib/supabase'
 import { ForgotPassword } from './PasswordReset'
 
 export function SignIn({ onSwitchToSignUp }) {
@@ -15,7 +15,7 @@ export function SignIn({ onSwitchToSignUp }) {
     setSubmitting(true)
     const { error: signInError } = await supabase.auth.signInWithPassword({ email, password })
     setSubmitting(false)
-    if (signInError) setError(signInError.message)
+    if (signInError) setError(authErrorText(signInError))
   }
 
   if (forgot) return <ForgotPassword startEmail={email} onBack={() => setForgot(false)} />

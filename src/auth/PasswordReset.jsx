@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, authErrorText } from '../lib/supabase'
 import { useAuth } from './AuthContext'
 
 function Frame({ children }) {
@@ -33,7 +33,7 @@ export function ForgotPassword({ startEmail, onBack }) {
       redirectTo: `${window.location.origin}${window.location.pathname}`,
     })
     setBusy(false)
-    if (resetError) setError(`Couldn’t send the email: ${resetError.message}`)
+    if (resetError) setError(authErrorText(resetError, 'We couldn’t send the email just now. Try again in a few minutes.'))
     else setSent(true)
   }
 
@@ -78,7 +78,7 @@ export function SetPassword() {
     try {
       await updatePassword(password)
     } catch (err) {
-      setError(err.message)
+      setError(authErrorText(err))
       setBusy(false)
     }
   }
