@@ -4,6 +4,7 @@ import * as trackerApi from '../tracker/trackerApi'
 import * as api from './reportsApi'
 import { buildReport } from './reportBuilder'
 import { ReportCard } from './ReportCard'
+import { TeamReport } from './TeamReport'
 import { syncAssessmentPSCs } from '../assessment/assessmentApi'
 
 function athleteLabel(a) {
@@ -15,7 +16,7 @@ function athleteLabel(a) {
 // own row for an athlete-role session (athletes_select RLS), so there's
 // nothing to filter client-side; the picker just naturally has one
 // option instead of hiding a real list.
-export function ReportsModule() {
+function AthleteReports({ tabs }) {
   const { membership, branding } = useAuth()
   const facilityId = membership.facilityId
   const isAthlete = membership.role === 'athlete'
@@ -132,6 +133,7 @@ export function ReportsModule() {
       <div className="no-print">
         <p className="eyebrow">Reports</p>
         <h2>{isAthlete ? 'My Report' : 'Athlete Reports'}</h2>
+        {tabs}
         <p className="sub">{isAthlete ? 'Your testing, attendance, and training progress in one place.' : 'One page per athlete — testing, attendance, and training progress in one place.'}</p>
         {error && <p className="error-text" role="alert">{error}</p>}
 
@@ -201,6 +203,34 @@ export function ReportsModule() {
           shareUrl={shareUrl}
         />
       )}
+    </div>
+  )
+}
+
+// Coaches and owners pick between one athlete and one team. Athletes only
+// ever have their own report.
+export function ReportsModule() {
+  const { membership } = useAuth()
+  const [view, setView] = useState('athlete')
+  if (membership.role === 'athlete') return <AthleteReports />
+
+  const tabs = (
+    <div className="tr-tabs no-print" role="group" aria-label="Report type">
+      {[['athlete', 'Athlete'], ['team', 'Team']].map(([key, label]) => (
+        <button key={key} className="btn ghost btn-small" type="button" aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>
+      ))}
+    </div>
+  )
+  if (view === 'athlete') return <AthleteReports tabs={tabs} />
+  return (
+    <div>
+      <div className="no-print">
+        <p className="eyebrow">Reports</p>
+        <h2>Team Report</h2>
+        {tabs}
+        <p className="sub">How a team from Attendance is progressing as a group.</p>
+      </div>
+      <TeamReport />
     </div>
   )
 }

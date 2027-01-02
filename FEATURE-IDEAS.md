@@ -6,12 +6,9 @@ Things flagged during a session as "handle later" so they don't get lost when co
 
 ## STS app updates (raised 2026-12-31, planning only)
 
-### 1. Team Report (leaderboard), from Attendance, by team
-Status: idea only. Today the 📊 button on each team row in Attendance already ranks that team's athletes by attendance % (all dates).
-- A. Add a date range, present/late/missed counts and print to that 📊 pop-up. Small, no database change.
-- **B. (suggested)** A Team Report tab in Reports: teams ranked by attendance %, tap a team to rank its athletes, date range, print. Medium, no database change.
-- C. B plus test results and training load per team, share link / athletes can see the board. Large, database change.
-- To decide: does late count as attended and excused count against (today: yes, yes)? Do athletes see it?
+### 1. Team Report, from Attendance, by team
+Status: built 2027-01-01 (Reports → Team), not pushed. A progress report for one team, not a leaderboard. Tick what goes in; save named sets.
+- Possible later: share link, saved sets shared across devices, athlete-by-athlete breakdown.
 
 ### 2. "5 each" in reps
 Status: built and tested 2027-01-01, not pushed. `0024_reps_each_side.sql` has been run. Reps box takes "5 each"; the workload math counts 10. Floor Log cards have an "Each side" button.

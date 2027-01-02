@@ -8,7 +8,7 @@ const PAD = 8
 const shortDay = (iso) => { const [, m, d] = iso.split('-'); return `${Number(m)}/${Number(d)}` }
 const COLOR = { up: 'var(--green)', down: 'var(--gold)', flat: 'var(--muted)' }
 
-function Chart({ row }) {
+export function Chart({ row, pointTitle }) {
   const { weeks, digits, unit, label } = row
   const times = weeks.map((w) => Date.parse(w.week))
   const values = weeks.map((w) => w.avg)
@@ -29,7 +29,7 @@ function Chart({ row }) {
         <g key={w.week} className="dt-point">
           <circle className="dt-hit" cx={x(i)} cy={y(w.avg)} r={11} />
           <circle className="dt-dot" cx={x(i)} cy={y(w.avg)} r={weeks.length > 20 ? 2.5 : 4} />
-          <title>{`Week of ${shortDay(w.week)}: ${w.avg.toFixed(digits)}${unit ? ` ${unit}` : ''} (${w.n} entr${w.n === 1 ? 'y' : 'ies'})`}</title>
+          <title>{pointTitle ? pointTitle(w) : `Week of ${shortDay(w.week)}: ${w.avg.toFixed(digits)}${unit ? ` ${unit}` : ''} (${w.n} entr${w.n === 1 ? 'y' : 'ies'})`}</title>
         </g>
       ))}
     </svg>

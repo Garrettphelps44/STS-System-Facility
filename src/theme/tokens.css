@@ -1001,6 +1001,11 @@ th {
 .report-daily legend { float: left; padding: 0; margin-right: 16px; }
 .report-daily label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .report-daily input { width: auto; }
+.tr-tabs { display: flex; gap: 8px; margin: 0 0 12px; }
+.tr-sets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.tr-save { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.tr-save input:not([type='checkbox']) { width: 240px; max-width: 100%; padding: 8px 10px; font-size: 14px; }
+.tr-stats { display: flex; flex-wrap: wrap; gap: 24px; }
 .dt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
 .dt-card { border: 1px solid var(--border-visible); border-radius: var(--radius); padding: 12px; break-inside: avoid; }
 .dt-label { font-size: 12px; font-weight: 700; color: var(--muted); }
